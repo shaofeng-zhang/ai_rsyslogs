@@ -72,13 +72,33 @@
 
 ### 1. Windows 桌面版构建
 
+直接双击或命令行运行一键编译脚本（已内置国内 `GOPROXY=https://goproxy.cn,direct` 自动切换、自动定位/安装 Wails CLI 及无 Wails 时自动回退 `go build`）：
+
 ```bat
 build_windows.bat
 ```
 
-或手动执行：
+或手动执行（**国内网络请先配置 Go 模块代理**）：
+
+**CMD 命令行：**
+
+```bat
+go env -w GOPROXY=https://goproxy.cn,direct
+go run ./cmd/genicons
+go mod tidy
+go test ./...
+set CGO_ENABLED=0
+REM 方式 A：使用 Wails CLI（自动嵌入 Windows 图标与清单）
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+wails build -clean -platform windows/amd64 -ldflags "-s -w"
+REM 方式 B：未安装 Wails CLI 时直接纯 Go 编译
+go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o build\bin\SUPOOL_Rsyslogs.exe .
+```
+
+**PowerShell：**
 
 ```powershell
+go env -w GOPROXY=https://goproxy.cn,direct
 go run ./cmd/genicons
 go mod tidy
 go test ./...
