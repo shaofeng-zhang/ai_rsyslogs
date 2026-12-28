@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>数普智能日志服务软件 - SUPOOL_Rsyslogs</title>
+  <title>数普智能日志服务 - SUPOOL_Rsyslogs</title>
   <link id="appFavicon" rel="icon" type="image/png" href="logo-icon.png" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -13,7 +13,7 @@
   <aside class="sidebar">
     <div class="brand-card">
       <img id="brandFullLogo" class="brand-full-logo" src="logo-full.png" alt="数普 SUPOOL" />
-      <div class="brand-caption">数普智能日志服务软件</div>
+      <div class="brand-caption">数普智能日志服务</div>
       <div class="brand-en">SUPOOL_Rsyslogs v2.0</div>
     </div>
 
@@ -57,6 +57,8 @@
           <div class="page-sub">SUPOOL_Rsyslogs · 本地 TCP/UDP 514 实时接收、IP/CIDR 访问控制、按源 IP 分目录落盘归档、SSH 增量采集与 AI 双引擎分析</div>
         </div>
         <div class="row">
+          <label class="chk-box"><input id="chkOverviewAutoRefresh" type="checkbox" checked onchange="toggleOverviewAutoRefresh()" /> <span id="overviewAutoRefreshLabel">自动刷新 (10 分钟)</span></label>
+          <button class="btn btn-outline" onclick="refreshOverviewNow()">立即刷新</button>
           <button class="btn btn-green" onclick="serviceAction('start')">启动 514 服务</button>
           <button class="btn btn-gray" onclick="serviceAction('restart')">重启服务</button>
           <button class="btn btn-red" onclick="serviceAction('stop')">停止服务</button>
@@ -109,7 +111,6 @@
           <div class="card-title" style="margin:0">本地日志归档文件（按来源 IP 分目录按日自动保存） <span id="arch-dir-lbl" class="muted" style="font-weight:400"></span></div>
           <div class="row">
             <button class="btn btn-sm btn-gray" onclick="loadArchives()">刷新归档</button>
-            <a class="btn btn-sm btn-green" href="/api/db/backup">热备份数据库 (.db)</a>
           </div>
         </div>
         <div class="table-wrap">
@@ -129,7 +130,7 @@
           <div class="page-sub">汇聚 TCP/UDP 514、SSH 定时增量采集与远端拉取日志；支持跨页勾选详情查看、AI 一键分析（大模型/离线专家引擎）与多格式导出</div>
         </div>
         <div class="row">
-          <label class="chk-box"><input id="chkAutoRefresh" type="checkbox" onchange="toggleAutoRefresh()" /> <span id="autoRefreshLabel">自动刷新 (10秒)</span></label>
+          <label class="chk-box"><input id="chkAutoRefresh" type="checkbox" checked onchange="toggleAutoRefresh()" /> <span id="autoRefreshLabel">自动刷新 (10 分钟)</span></label>
           <button class="btn btn-gray" onclick="loadLogs()">立即刷新</button>
           <button class="btn btn-outline" onclick="viewSelectedDetails()">查看选中详情 (<span id="sel-detail-cnt">0</span>)</button>
         </div>
@@ -464,7 +465,7 @@
             <div class="field"><label>SSH 最大并发线程数</label><input id="cfg-max-conc" type="number" min="1" max="128" /></div>
             <div class="field"><label>单机 SSH 超时（秒）</label><input id="cfg-ssh-timeout" type="number" min="3" max="120" /></div>
             <div class="field"><label>最大保留采集历史批次数</label><input id="cfg-max-batches" type="number" min="1" max="1000" /></div>
-            <div class="field"><label>日志中心自动刷新间隔（分钟）</label><input id="cfg-refresh-min" type="number" min="1" max="1440" /></div>
+            <div class="field"><label>自动刷新间隔（分钟，默认 10）</label><input id="cfg-refresh-min" type="number" min="1" max="1440" /></div>
           </div>
           <div class="row" style="margin:6px 0 10px">
             <label class="chk-box"><input id="cfg-min-tray" type="checkbox" /> 关闭窗口时隐藏到系统托盘</label>
@@ -528,11 +529,11 @@
           </div>
 
           <div class="card">
-            <div class="card-title">安全存储与运行环境状态</div>
+            <div class="card-title">安全存储、运行环境与数据库热备份</div>
             <div class="security-box" id="env-status-box"></div>
             <div class="row" style="margin-top:12px">
-              <a class="btn btn-green" href="/api/db/backup">一键热备份 SQLite 数据库 (.db)</a>
-              <span class="muted">采用 SQLite VACUUM INTO 无锁一致性热备份</span>
+              <button type="button" class="btn btn-green" onclick="backupDatabase()">一键热备份数据库 (.db)</button>
+              <span class="muted">采用 SQLite VACUUM INTO 运行中无锁一致性热备份</span>
             </div>
           </div>
         </div>

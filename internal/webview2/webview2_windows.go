@@ -385,19 +385,19 @@ func EnsureReady(customPath string) (Info, bool) {
 
 		if localInstaller != "" {
 			msg := fmt.Sprintf(
-				"检测到当前 Windows 系统尚未安装 Microsoft Edge WebView2 Runtime，数普智能日志服务软件无法直接启动。\n\n"+
+				"检测到当前 Windows 系统尚未安装 Microsoft Edge WebView2 Runtime，数普智能日志服务无法直接启动。\n\n"+
 					"已在本地检测到离线安装包：\n%s\n\n"+
 					"• 点击「是(Y)」立即运行该离线安装包（安装完成后将自动启动程序）；\n"+
 					"• 点击「否(N)」取消并退出程序。",
 				localInstaller,
 			)
-			choice := showMessageBox("数普智能日志服务软件 · 缺少运行环境 (WebView2 Runtime)", msg, mbYesNo|mbIconWarning|mbSetForeground|mbTopMost)
+			choice := showMessageBox("数普智能日志服务 · 缺少运行环境 (WebView2 Runtime)", msg, mbYesNo|mbIconWarning|mbSetForeground|mbTopMost)
 			if choice != idYes {
 				return info, false
 			}
 			installerToRun = localInstaller
 		} else {
-			msg := "检测到当前 Windows 系统尚未安装 Microsoft Edge WebView2 Runtime，数普智能日志服务软件无法直接启动。\n\n" +
+			msg := "检测到当前 Windows 系统尚未安装 Microsoft Edge WebView2 Runtime，数普智能日志服务无法直接启动。\n\n" +
 				"【离线环境部署说明】\n" +
 				"方式一（推荐）：将微软官方 Evergreen 独立离线安装包\n" +
 				"  MicrosoftEdgeWebView2RuntimeInstallerX64.exe\n" +
@@ -406,7 +406,7 @@ func EnsureReady(customPath string) (Info, bool) {
 				"  SUPOOL_Rsyslogs.exe 同目录的 WebView2Runtime 文件夹即可直接运行。\n\n" +
 				"• 点击「是(Y)」手动浏览选择本机已有的 WebView2 离线安装包并立即安装；\n" +
 				"• 点击「否(N)」退出程序。"
-			choice := showMessageBox("数普智能日志服务软件 · 缺少运行环境 (WebView2 Runtime)", msg, mbYesNo|mbIconWarning|mbSetForeground|mbTopMost)
+			choice := showMessageBox("数普智能日志服务 · 缺少运行环境 (WebView2 Runtime)", msg, mbYesNo|mbIconWarning|mbSetForeground|mbTopMost)
 			if choice != idYes {
 				return info, false
 			}
@@ -418,7 +418,7 @@ func EnsureReady(customPath string) (Info, bool) {
 
 		if err := runInstallerAndWait(installerToRun); err != nil {
 			retry := showMessageBox(
-				"数普智能日志服务软件 · 启动离线安装包失败",
+				"数普智能日志服务 · 启动离线安装包失败",
 				fmt.Sprintf("无法启动所选离线安装包：\n%s\n\n错误原因：%v\n\n点击「重试」重新选择安装包，或点击「取消」退出。", installerToRun, err),
 				mbRetryCancel|mbIconError|mbSetForeground|mbTopMost,
 			)
@@ -434,7 +434,7 @@ func EnsureReady(customPath string) (Info, bool) {
 		}
 
 		retry := showMessageBox(
-			"数普智能日志服务软件 · 尚未检测到 WebView2 Runtime",
+			"数普智能日志服务 · 尚未检测到 WebView2 Runtime",
 			"安装程序已退出，但系统仍未检测到有效的 WebView2 Runtime（可能取消了安装或 UAC 授权）。\n\n点击「重试」重新检测或选择离线安装包，点击「取消」退出程序。",
 			mbRetryCancel|mbIconWarning|mbSetForeground|mbTopMost,
 		)

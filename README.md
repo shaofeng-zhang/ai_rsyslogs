@@ -1,4 +1,4 @@
-# 数普智能日志服务软件（SUPOOL_Rsyslogs）
+# 数普智能日志服务（SUPOOL_Rsyslogs）
 
 基于 **Go + Wails v2 + SQLite（纯 Go 无 CGO 依赖）** 构建的企业级智能日志收集、远端 Rsyslog 运维与 AI 分析平台。本项目完整融合了原 `Supool_rsyslogs`（数普日志收集与分析平台）与 `aiLogs`（智能日志服务软件）的全部核心能力，采用数普 SUPOOL 统一品牌与图标体系，同时支持 **Windows 独立桌面客户端** 与 **Linux 无界面 Web 服务（`-headless`）** 双模式运行。
 

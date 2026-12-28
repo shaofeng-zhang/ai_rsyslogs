@@ -30,7 +30,7 @@ import (
 	"supool_rsyslogs/internal/webview2"
 )
 
-// App 是数普智能日志服务软件（SUPOOL_Rsyslogs）的核心应用控制器，
+// App 是数普智能日志服务（SUPOOL_Rsyslogs）的核心应用控制器，
 // 同时驱动 Wails 桌面绑定与内嵌 HTTP REST API（兼容桌面端与 -headless 无界面服务模式）。
 type App struct {
 	ctx            context.Context

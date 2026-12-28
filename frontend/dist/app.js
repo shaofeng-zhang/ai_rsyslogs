@@ -1,4 +1,4 @@
-// 数普智能日志服务软件 (SUPOOL_Rsyslogs) 前端交互主逻辑
+// 数普智能日志服务 (SUPOOL_Rsyslogs) 前端交互主逻辑
 
 let STATE = {};
 let LOG_ITEMS = [];
@@ -14,6 +14,8 @@ let RPT_TOTAL_PAGES = 1;
 let ACTIVE_REPORT = null;
 
 let AUTO_TIMER = null;
+let OVERVIEW_AUTO_TIMER = null;
+let AUTO_REFRESH_MINUTES = 10;
 
 function esc(s) {
   return String(s ?? "")
@@ -61,6 +63,7 @@ async function loadState() {
     const d = await apiFetch("/api/state");
     if (!d.ok) return;
     STATE = d;
+    syncAutoRefreshSettings();
     renderSidebarStatus();
     renderOverview();
     renderFacets();
@@ -307,13 +310,54 @@ function resetLogFilters() {
   loadLogs();
 }
 
+function syncAutoRefreshSettings() {
+  const mins = parseInt((STATE.settings && STATE.settings.autoRefreshMinutes) || 10, 10);
+  const nextMins = mins >= 1 ? mins : 10;
+  const changed = nextMins !== AUTO_REFRESH_MINUTES;
+  AUTO_REFRESH_MINUTES = nextMins;
+
+  const ovLbl = document.getElementById("overviewAutoRefreshLabel");
+  if (ovLbl) ovLbl.textContent = `自动刷新 (${AUTO_REFRESH_MINUTES} 分钟)`;
+  const logLbl = document.getElementById("autoRefreshLabel");
+  if (logLbl) logLbl.textContent = `自动刷新 (${AUTO_REFRESH_MINUTES} 分钟)`;
+
+  if (changed || !OVERVIEW_AUTO_TIMER) {
+    toggleOverviewAutoRefresh();
+  }
+  if (changed || !AUTO_TIMER) {
+    toggleAutoRefresh();
+  }
+}
+
+function toggleOverviewAutoRefresh() {
+  if (OVERVIEW_AUTO_TIMER) { clearInterval(OVERVIEW_AUTO_TIMER); OVERVIEW_AUTO_TIMER = null; }
+  const chk = document.getElementById("chkOverviewAutoRefresh");
+  if (chk && chk.checked) {
+    OVERVIEW_AUTO_TIMER = setInterval(() => {
+      if (document.getElementById("tab-overview").classList.contains("active")) {
+        loadState();
+        loadArchives();
+      }
+    }, AUTO_REFRESH_MINUTES * 60 * 1000);
+  }
+}
+
+async function refreshOverviewNow() {
+  await loadState();
+  await loadArchives();
+  toast("概览与归档数据已刷新");
+}
+
 function toggleAutoRefresh() {
   if (AUTO_TIMER) { clearInterval(AUTO_TIMER); AUTO_TIMER = null; }
-  if (document.getElementById("chkAutoRefresh").checked) {
+  const chk = document.getElementById("chkAutoRefresh");
+  if (chk && chk.checked) {
     AUTO_TIMER = setInterval(() => {
-      loadState();
-      if (document.getElementById("tab-logs").classList.contains("active")) loadLogs();
-    }, 10000);
+      if (document.getElementById("tab-logs").classList.contains("active")) {
+        loadState();
+        loadLogs();
+      }
+    }, AUTO_REFRESH_MINUTES * 60 * 1000);
   }
 }
 
@@ -615,7 +659,7 @@ function printDocumentHTML(title, bodyHTML) {
       <div style="border-bottom:2px solid #162b49;padding-bottom:10px;margin-bottom:16px">
         ${logoImg}
         <h2 style="margin:4px 0 0">${esc(title)}</h2>
-        <div style="font-size:12px;color:#64748b">数普智能日志服务软件 (SUPOOL_Rsyslogs)</div>
+        <div style="font-size:12px;color:#64748b">数普智能日志服务 (SUPOOL_Rsyslogs)</div>
       </div>
       ${bodyHTML}
     </body></html>`);
@@ -1017,7 +1061,7 @@ function renderSettings() {
 
   const sv = STATE.service_status || {};
   document.getElementById("env-status-box").innerHTML = `
-    <div><b>软件名称：</b>${esc(STATE.app_name || "数普智能日志服务软件")} (<code>${esc(STATE.app_en_name || "SUPOOL_Rsyslogs")}</code> v${esc(STATE.app_version || "2.0.0")})</div>
+    <div><b>软件名称：</b>${esc(STATE.app_name || "数普智能日志服务")} (<code>${esc(STATE.app_en_name || "SUPOOL_Rsyslogs")}</code> v${esc(STATE.app_version || "2.0.0")})</div>
     <div><b>运行模式：</b>${sv.headlessMode ? "Headless Linux/Server Web 服务模式" : "桌面独立窗口模式 (Wails v2)"}</div>
     <div><b>WebView2 状态：</b><code>${esc(sv.webview2Status || "-")}</code></div>
     <div><b>凭据加密机制：</b>${esc(sv.keyProtectionMode || "-")}</div>
@@ -1109,6 +1153,24 @@ async function testAIConnection() {
   toast(d.ok ? `AI 接口连通正常（${d.elapsedMs}ms，返回：${d.reply}）` : ("连接失败：" + (d.error || "未知错误")), d.ok ? "ok" : "err");
 }
 
+async function backupDatabase() {
+  const sv = STATE.service_status || {};
+  if (!sv.headlessMode && window.go && window.go.main && window.go.main.App && window.go.main.App.BackupDatabase) {
+    try {
+      const savedPath = await window.go.main.App.BackupDatabase();
+      if (savedPath) {
+        toast("数据库热备份成功：" + savedPath);
+      }
+      return;
+    } catch (e) {
+      toast("热备份失败：" + (e && e.message ? e.message : String(e)), "err");
+      return;
+    }
+  }
+  window.location.href = "/api/db/backup";
+  toast("已开始下载 SQLite 热备份文件 (.db)", "info");
+}
+
 // ==================== 托盘与退出 ====================
 
 async function hideToTray() {
@@ -1117,7 +1179,7 @@ async function hideToTray() {
 }
 
 async function shutdownApp() {
-  if (!confirm("确认退出数普智能日志服务软件（SUPOOL_Rsyslogs）？退出后本地 514 监听与 SSH 调度将停止。")) return;
+  if (!confirm("确认退出数普智能日志服务（SUPOOL_Rsyslogs）？退出后本地 514 监听与 SSH 调度将停止。")) return;
   try { await apiFetch("/api/shutdown", { method: "POST" }); } catch (_) {}
 }
 

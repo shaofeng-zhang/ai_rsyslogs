@@ -63,7 +63,7 @@ if [ "$(id -u)" -ne 0 ]; then
     fi
 fi
 $SUDO mkdir -p /etc/rsyslog.d
-printf '%%s\n' '# Managed by SUPOOL_Rsyslogs (数普智能日志服务软件)' '%s' | $SUDO tee /etc/rsyslog.d/99-supool-rsyslogs-forward.conf >/dev/null
+printf '%%s\n' '# Managed by SUPOOL_Rsyslogs (数普智能日志服务)' '%s' | $SUDO tee /etc/rsyslog.d/99-supool-rsyslogs-forward.conf >/dev/null
 if command -v rsyslogd >/dev/null 2>&1; then
     $SUDO rsyslogd -N1 >/dev/null 2>&1 || true
 fi

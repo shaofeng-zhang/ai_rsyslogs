@@ -3,7 +3,7 @@ package model
 import "time"
 
 const (
-	AppChineseName            = "数普智能日志服务软件"
+	AppChineseName            = "数普智能日志服务"
 	AppEnglishName            = "SUPOOL_Rsyslogs"
 	AppVersion                = "2.0.0"
 	DefaultListenHost         = "0.0.0.0"

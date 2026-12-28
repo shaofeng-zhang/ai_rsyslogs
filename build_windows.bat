@@ -30,7 +30,10 @@ if not "!GO_GOPATH!"=="" (
     set "PATH=!GO_GOPATH!\bin;!PATH!"
 )
 
-echo [1/4] Generating SUPOOL icon resources...
+REM Clean any leftover temporary .syso before running tests or wails build
+if exist "rsrc_windows_amd64.syso" del /f /q "rsrc_windows_amd64.syso"
+
+echo [1/4] Generating multi-resolution SUPOOL icon resources...
 go run ./cmd/genicons
 if errorlevel 1 goto :err
 
@@ -56,10 +59,14 @@ if not errorlevel 1 (
     wails build -clean -platform windows/amd64 -ldflags "-s -w"
     if errorlevel 1 goto :err
 ) else (
-    echo [WARN] Wails CLI unavailable, falling back to direct go build...
+    echo [WARN] Wails CLI unavailable, embedding SUPOOL shell icon via .syso and using direct go build...
+    go run ./cmd/genicons -syso
+    if errorlevel 1 goto :err
     if not exist "build\bin" mkdir "build\bin"
     go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o "build\bin\SUPOOL_Rsyslogs.exe" .
-    if errorlevel 1 goto :err
+    set "BUILD_RC=!ERRORLEVEL!"
+    if exist "rsrc_windows_amd64.syso" del /f /q "rsrc_windows_amd64.syso"
+    if not "!BUILD_RC!"=="0" goto :err
 )
 
 echo.
@@ -73,6 +80,7 @@ pause
 exit /b 0
 
 :err
+if exist "rsrc_windows_amd64.syso" del /f /q "rsrc_windows_amd64.syso"
 echo.
 echo [ERROR] Build failed!
 echo Troubleshooting tips:
