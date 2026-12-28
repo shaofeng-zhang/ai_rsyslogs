@@ -1,6 +1,7 @@
 # Build artifacts
 /build/bin/
 *.exe
+!dist/*.exe
 *.dll
 *.so
 *.dylib

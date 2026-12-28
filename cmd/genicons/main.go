@@ -24,8 +24,9 @@ type icoFrame struct {
 // - build/appicon.ico & build/windows/icon.ico (16/24/32/48/64 BMP-DIB + 128/256 PNG)
 // 可选参数 -syso：生成 Windows amd64 COFF 资源文件 rsrc_windows_amd64.syso（用于无 Wails CLI 时纯 go build 嵌入外壳图标与清单）。
 func main() {
-	genSyso := flag.Bool("syso", false, "同时生成 rsrc_windows_amd64.syso 以供纯 go build 嵌入 Windows 外壳图标")
-	sysoOut := flag.String("syso-out", "rsrc_windows_amd64.syso", "生成的 .syso 文件路径")
+	genSyso := flag.Bool("syso", false, "同时生成 Windows COFF 资源文件以供纯 go build 嵌入外壳图标")
+	arch := flag.String("arch", "amd64", "目标架构：amd64 或 arm64 (aarch64)")
+	sysoOut := flag.String("syso-out", "", "生成的 .syso 文件路径（默认 rsrc_windows_<arch>.syso）")
 	flag.Parse()
 
 	srcPath := filepath.Join("frontend", "dist", "logo-icon.png")
@@ -80,12 +81,20 @@ func main() {
 	fmt.Println("已成功生成 SUPOOL 多分辨率图标资源：build/appicon.png、build/appicon.ico、build/windows/icon.ico")
 
 	if *genSyso {
-		manifestBytes := buildDefaultManifest()
-		sysoBytes := buildWindowsAMD64Syso(frames, manifestBytes)
-		if err := os.WriteFile(*sysoOut, sysoBytes, 0644); err != nil {
-			panic(fmt.Errorf("写入 %s 失败: %w", *sysoOut, err))
+		normArch := *arch
+		if normArch == "aarch64" {
+			normArch = "arm64"
 		}
-		fmt.Printf("已成功生成 Windows 资源文件：%s（已嵌入 %d 档图标与 DPI 清单）\n", *sysoOut, len(frames))
+		outPath := *sysoOut
+		if outPath == "" {
+			outPath = fmt.Sprintf("rsrc_windows_%s.syso", normArch)
+		}
+		manifestBytes := buildDefaultManifest()
+		sysoBytes := buildWindowsSyso(normArch, frames, manifestBytes)
+		if err := os.WriteFile(outPath, sysoBytes, 0644); err != nil {
+			panic(fmt.Errorf("写入 %s 失败: %w", outPath, err))
+		}
+		fmt.Printf("已成功生成 Windows (%s) 资源文件：%s（已嵌入 %d 档图标与 DPI 清单）\n", normArch, outPath, len(frames))
 	}
 }
 
@@ -310,9 +319,20 @@ type resEntry struct {
 	data    []byte
 }
 
-// buildWindowsAMD64Syso 构造标准的 Windows x86_64 COFF 目标文件（.rsrc 段），
+// buildWindowsSyso 构造标准的 Windows amd64 / arm64 COFF 目标文件（.rsrc 段），
 // 包含 RT_ICON(3)、RT_GROUP_ICON(14, ID=3) 与 RT_MANIFEST(24, ID=1)，供 Go 链接器自动嵌入 .exe。
-func buildWindowsAMD64Syso(frames []icoFrame, manifest []byte) []byte {
+func buildWindowsSyso(arch string, frames []icoFrame, manifest []byte) []byte {
+	var machine uint16
+	var relocAddr32NB uint16
+	switch arch {
+	case "arm64", "aarch64":
+		machine = 0xAA64       // IMAGE_FILE_MACHINE_ARM64
+		relocAddr32NB = 0x0002 // IMAGE_REL_ARM64_ADDR32NB
+	default:
+		machine = 0x8664       // IMAGE_FILE_MACHINE_AMD64
+		relocAddr32NB = 0x0003 // IMAGE_REL_AMD64_ADDR32NB
+	}
+
 	// 按资源类型升序排列：3 (RT_ICON), 14 (RT_GROUP_ICON), 24 (RT_MANIFEST)
 	type resGroup struct {
 		resType uint32
@@ -333,8 +353,6 @@ func buildWindowsAMD64Syso(frames []icoFrame, manifest []byte) []byte {
 		{resType: 24, items: []resEntry{{resType: 24, resID: 1, langID: 0x0409, data: manifest}}},
 	}
 
-	// 计算 .rsrc 目录结构大小
-	// Root directory: 16 + len(groups)*8
 	rootDirSize := 16 + len(groups)*8
 	typeDirOffs := make([]uint32, len(groups))
 	cur := uint32(rootDirSize)
@@ -347,14 +365,13 @@ func buildWindowsAMD64Syso(frames []icoFrame, manifest []byte) []byte {
 	langDirOffs := make([]uint32, totalItems)
 	for i := 0; i < totalItems; i++ {
 		langDirOffs[i] = cur
-		cur += 24 // 16-byte header + 1 * 8-byte entry
+		cur += 24
 	}
 	dataEntryOffs := make([]uint32, totalItems)
 	for i := 0; i < totalItems; i++ {
 		dataEntryOffs[i] = cur
-		cur += 16 // IMAGE_RESOURCE_DATA_ENTRY
+		cur += 16
 	}
-	// 对齐到 4 字节后存放原始资源字节
 	cur = align4(cur)
 	rawDataOffs := make([]uint32, totalItems)
 	idx := 0
@@ -367,7 +384,6 @@ func buildWindowsAMD64Syso(frames []icoFrame, manifest []byte) []byte {
 	}
 	rsrc := make([]byte, cur)
 
-	// 写入 Root Directory
 	binary.LittleEndian.PutUint16(rsrc[14:16], uint16(len(groups)))
 	for i, g := range groups {
 		off := 16 + i*8
@@ -375,7 +391,6 @@ func buildWindowsAMD64Syso(frames []icoFrame, manifest []byte) []byte {
 		binary.LittleEndian.PutUint32(rsrc[off+4:off+8], 0x80000000|typeDirOffs[i])
 	}
 
-	// 写入 Type Directories, Lang Directories, Data Entries 和 Relocations
 	type coffReloc struct {
 		vaddr uint32
 	}
@@ -396,7 +411,6 @@ func buildWindowsAMD64Syso(frames []icoFrame, manifest []byte) []byte {
 			binary.LittleEndian.PutUint32(rsrc[ldOff+20:ldOff+24], dataEntryOffs[itemIdx])
 
 			deOff := dataEntryOffs[itemIdx]
-			// IMAGE_RESOURCE_DATA_ENTRY.OffsetToData 为相对 .rsrc 的 RVA（通过 IMAGE_REL_AMD64_ADDR32NB 重定位）
 			binary.LittleEndian.PutUint32(rsrc[deOff:deOff+4], rawDataOffs[itemIdx])
 			binary.LittleEndian.PutUint32(rsrc[deOff+4:deOff+8], uint32(len(it.data)))
 			relocs = append(relocs, coffReloc{vaddr: deOff})
@@ -406,7 +420,6 @@ func buildWindowsAMD64Syso(frames []icoFrame, manifest []byte) []byte {
 		}
 	}
 
-	// 组装 COFF 文件：Header(20) + SectionHeader(40) + RawData + Relocs(10*N) + SymbolTable(18*1) + StringTable(4)
 	const (
 		coffHdrSize = 20
 		secHdrSize  = 40
@@ -419,40 +432,34 @@ func buildWindowsAMD64Syso(frames []icoFrame, manifest []byte) []byte {
 	totalCOFF := symTablePtr + symSize + 4
 
 	out := make([]byte, totalCOFF)
-	// COFF File Header
-	binary.LittleEndian.PutUint16(out[0:2], 0x8664)       // IMAGE_FILE_MACHINE_AMD64
-	binary.LittleEndian.PutUint16(out[2:4], 1)            // NumberOfSections
-	binary.LittleEndian.PutUint32(out[8:12], symTablePtr) // PointerToSymbolTable
-	binary.LittleEndian.PutUint32(out[12:16], 1)          // NumberOfSymbols
-	binary.LittleEndian.PutUint16(out[18:20], 0x0100)     // IMAGE_FILE_32BIT_MACHINE / characteristics
+	binary.LittleEndian.PutUint16(out[0:2], machine)
+	binary.LittleEndian.PutUint16(out[2:4], 1)
+	binary.LittleEndian.PutUint32(out[8:12], symTablePtr)
+	binary.LittleEndian.PutUint32(out[12:16], 1)
+	binary.LittleEndian.PutUint16(out[18:20], 0x0100)
 
-	// Section Header: ".rsrc"
 	sec := out[coffHdrSize : coffHdrSize+secHdrSize]
 	copy(sec[0:8], []byte(".rsrc\x00\x00\x00"))
-	binary.LittleEndian.PutUint32(sec[16:20], uint32(len(rsrc))) // SizeOfRawData
-	binary.LittleEndian.PutUint32(sec[20:24], rawDataPtr)        // PointerToRawData
-	binary.LittleEndian.PutUint32(sec[24:28], relocPtr)          // PointerToRelocations
+	binary.LittleEndian.PutUint32(sec[16:20], uint32(len(rsrc)))
+	binary.LittleEndian.PutUint32(sec[20:24], rawDataPtr)
+	binary.LittleEndian.PutUint32(sec[24:28], relocPtr)
 	binary.LittleEndian.PutUint16(sec[32:34], uint16(len(relocs)))
-	binary.LittleEndian.PutUint32(sec[36:40], 0x40000040) // IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ
+	binary.LittleEndian.PutUint32(sec[36:40], 0x40000040)
 
-	// Section Raw Data
 	copy(out[rawDataPtr:], rsrc)
 
-	// Relocations (IMAGE_REL_AMD64_ADDR32NB = 0x0003)
 	for i, rel := range relocs {
 		ro := relocPtr + uint32(i*relocSize)
 		binary.LittleEndian.PutUint32(out[ro:ro+4], rel.vaddr)
-		binary.LittleEndian.PutUint32(out[ro+4:ro+8], 0)    // Symbol table index 0 (".rsrc")
-		binary.LittleEndian.PutUint16(out[ro+8:ro+10], 0x3) // IMAGE_REL_AMD64_ADDR32NB
+		binary.LittleEndian.PutUint32(out[ro+4:ro+8], 0)
+		binary.LittleEndian.PutUint16(out[ro+8:ro+10], relocAddr32NB)
 	}
 
-	// Symbol 0: ".rsrc" section symbol
 	sym := out[symTablePtr : symTablePtr+symSize]
 	copy(sym[0:8], []byte(".rsrc\x00\x00\x00"))
-	binary.LittleEndian.PutUint16(sym[12:14], 1) // SectionNumber = 1
-	sym[16] = 3                                  // IMAGE_SYM_CLASS_STATIC
+	binary.LittleEndian.PutUint16(sym[12:14], 1)
+	sym[16] = 3
 
-	// String table (empty, size = 4)
 	binary.LittleEndian.PutUint32(out[symTablePtr+symSize:symTablePtr+symSize+4], 4)
 	return out
 }
