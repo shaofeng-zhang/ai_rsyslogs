@@ -1,0 +1,22 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "SUPOOL_Rsyslogs",
+  "outputfilename": "SUPOOL_Rsyslogs",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dev:watcher": "",
+  "frontend:dev:serverUrl": "",
+  "wailsjsdir": "./frontend/dist",
+  "assetdir": "./frontend/dist",
+  "author": {
+    "name": "Supool",
+    "email": ""
+  },
+  "info": {
+    "companyName": "Supool",
+    "productName": "数普智能日志服务软件",
+    "productVersion": "2.0.0",
+    "copyright": "Copyright © 2026 Supool 数普",
+    "comments": "数普智能日志服务软件 (SUPOOL_Rsyslogs)：本地 514 Rsyslog 服务、远端 SSH 采集与转发管理、安全持久化归档与 AI 智能日志分析"
+  }
+}

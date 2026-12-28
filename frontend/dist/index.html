@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>数普智能日志服务软件 - SUPOOL_Rsyslogs</title>
+  <link id="appFavicon" rel="icon" type="image/png" href="logo-icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="app-shell">
+  <!-- 左侧导航栏 -->
+  <aside class="sidebar">
+    <div class="brand-card">
+      <img id="brandFullLogo" class="brand-full-logo" src="logo-full.png" alt="数普 SUPOOL" />
+      <div class="brand-caption">数普智能日志服务软件</div>
+      <div class="brand-en">SUPOOL_Rsyslogs v2.0</div>
+    </div>
+
+    <div class="nav-scroll">
+      <div class="nav-group">本地 514 服务</div>
+      <button class="nav-btn active" data-tab="overview" onclick="switchTab('overview')">服务概览与归档</button>
+      <button class="nav-btn" data-tab="logs" onclick="switchTab('logs')">日志中心与检索</button>
+
+      <div class="nav-group">AI 智能研判</div>
+      <button class="nav-btn" data-tab="reports" onclick="switchTab('reports')">AI 分析报告</button>
+
+      <div class="nav-group">远端采集与运维</div>
+      <button class="nav-btn" data-tab="remote" onclick="switchTab('remote')">远端 Rsyslog 运维</button>
+      <button class="nav-btn" data-tab="ssh" onclick="switchTab('ssh')">SSH 主动采集与主机</button>
+
+      <div class="nav-group">系统配置</div>
+      <button class="nav-btn" data-tab="settings" onclick="switchTab('settings')">系统与 AI 设置</button>
+    </div>
+
+    <div class="sidebar-status">
+      <div class="status-row"><span>TCP 监听</span><span class="pill pill-neutral" id="stTcp">检测中</span></div>
+      <div class="status-row"><span>UDP 监听</span><span class="pill pill-neutral" id="stUdp">检测中</span></div>
+      <div class="status-row"><span>SSH 自动任务</span><span class="pill pill-neutral" id="stSsh">0 启用</span></div>
+      <div class="status-row"><span>日志总量</span><span class="mono" id="stTotal">0</span></div>
+    </div>
+
+    <div class="sidebar-actions">
+      <button class="btn btn-gray" id="btnHideToTray" onclick="hideToTray()" title="最小化至 Windows 系统托盘，后台服务继续运行">隐藏托盘</button>
+      <button class="btn btn-red" onclick="shutdownApp()" title="停止后台采集与监听服务并退出">退出服务</button>
+    </div>
+  </aside>
+
+  <!-- 主内容区 -->
+  <main class="main-content">
+
+    <!-- 1. 服务概览与归档 -->
+    <section id="tab-overview" class="tab-panel active">
+      <div class="page-head">
+        <div>
+          <h2>数普智能日志服务概览</h2>
+          <div class="page-sub">SUPOOL_Rsyslogs · 本地 TCP/UDP 514 实时接收、IP/CIDR 访问控制、按源 IP 分目录落盘归档、SSH 增量采集与 AI 双引擎分析</div>
+        </div>
+        <div class="row">
+          <button class="btn btn-green" onclick="serviceAction('start')">启动 514 服务</button>
+          <button class="btn btn-gray" onclick="serviceAction('restart')">重启服务</button>
+          <button class="btn btn-red" onclick="serviceAction('stop')">停止服务</button>
+          <button class="btn" onclick="sendTestLog('udp')">发送 UDP 自检</button>
+          <button class="btn btn-outline" onclick="sendTestLog('tcp')">发送 TCP 自检</button>
+        </div>
+      </div>
+
+      <div id="svc-err-box" class="alert-box alert-crit hidden"></div>
+      <div id="acl-warn-box" class="alert-box alert-warn hidden">
+        安全提示：当前尚未配置客户端访问白名单，默认允许全部 IPv4 客户端向 514 端口写入日志（IPv6 默认禁用），可在「系统与 AI 设置」中按需配置 IP / CIDR 白名单。
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi hero">
+          <div class="lbl">本地 Rsyslog 监听状态</div>
+          <div class="val" id="k-svc-state">-</div>
+          <div class="sub" id="k-svc-ports">TCP: - · UDP: -</div>
+        </div>
+        <div class="kpi">
+          <div class="lbl">已保存日志总数</div>
+          <div class="val" id="k-total">0</div>
+          <div class="sub" id="k-today">今日入库 0 条</div>
+        </div>
+        <div class="kpi">
+          <div class="lbl">严重 / 错误日志（ERR及以上）</div>
+          <div class="val" style="color:var(--crit)" id="k-err">0</div>
+          <div class="sub" id="k-warn">警告（WARN）0 条</div>
+        </div>
+        <div class="kpi">
+          <div class="lbl">活跃日志来源主机</div>
+          <div class="val" id="k-hosts">0</div>
+          <div class="sub" id="k-recv">本次会话实时接收 0 条</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">日志级别分布（RFC5424）</div>
+          <div id="sev-bars"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">高频日志来源主机 TOP 8</div>
+          <div id="host-bars"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <div class="card-title" style="margin:0">本地日志归档文件（按来源 IP 分目录按日自动保存） <span id="arch-dir-lbl" class="muted" style="font-weight:400"></span></div>
+          <div class="row">
+            <button class="btn btn-sm btn-gray" onclick="loadArchives()">刷新归档</button>
+            <a class="btn btn-sm btn-green" href="/api/db/backup">热备份数据库 (.db)</a>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>来源 IP 目录</th><th>归档文件名</th><th>文件大小</th><th>最后更新时间</th><th>操作</th></tr></thead>
+            <tbody id="archives-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 日志中心与检索 -->
+    <section id="tab-logs" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h2>日志中心与多维检索</h2>
+          <div class="page-sub">汇聚 TCP/UDP 514、SSH 定时增量采集与远端拉取日志；支持跨页勾选详情查看、AI 一键分析（大模型/离线专家引擎）与多格式导出</div>
+        </div>
+        <div class="row">
+          <label class="chk-box"><input id="chkAutoRefresh" type="checkbox" onchange="toggleAutoRefresh()" /> <span id="autoRefreshLabel">自动刷新 (10秒)</span></label>
+          <button class="btn btn-gray" onclick="loadLogs()">立即刷新</button>
+          <button class="btn btn-outline" onclick="viewSelectedDetails()">查看选中详情 (<span id="sel-detail-cnt">0</span>)</button>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <div>
+          <label>开始时间</label>
+          <input id="f-start" type="datetime-local" />
+        </div>
+        <div>
+          <label>结束时间</label>
+          <input id="f-end" type="datetime-local" />
+        </div>
+        <div>
+          <label>主机名</label>
+          <select id="f-host" onchange="LOG_PAGE=1;loadLogs()"><option value="">全部主机</option></select>
+        </div>
+        <div>
+          <label>来源 IP</label>
+          <select id="f-ip" onchange="LOG_PAGE=1;loadLogs()"><option value="">全部来源 IP</option></select>
+        </div>
+        <div>
+          <label>日志来源 / 应用</label>
+          <select id="f-source" onchange="LOG_PAGE=1;loadLogs()"><option value="">全部来源</option></select>
+        </div>
+        <div>
+          <label>采集协议</label>
+          <select id="f-proto" onchange="LOG_PAGE=1;loadLogs()">
+            <option value="">全部协议</option>
+            <option value="UDP">UDP 514</option>
+            <option value="TCP">TCP 514</option>
+            <option value="SSH">SSH 增量采集</option>
+            <option value="SSH-PULL">SSH 远端拉取</option>
+          </select>
+        </div>
+        <div>
+          <label>日志级别</label>
+          <select id="f-level" onchange="LOG_PAGE=1;loadLogs()">
+            <option value="">全部级别</option>
+            <option value="ERR_PLUS">仅 ERROR / FATAL 及以上</option>
+            <option value="FATAL">FATAL</option>
+            <option value="ERROR">ERROR</option>
+            <option value="WARN">WARN</option>
+            <option value="INFO">INFO</option>
+            <option value="DEBUG">DEBUG</option>
+            <option value="UNKNOWN">UNKNOWN</option>
+          </select>
+        </div>
+        <div>
+          <label>关键字搜索</label>
+          <input id="f-kw" placeholder="内容 / IP / 主机 / 应用..." onkeydown="if(event.key==='Enter'){LOG_PAGE=1;loadLogs()}" />
+        </div>
+      </div>
+
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <div class="row">
+          <button class="btn btn-sm" onclick="LOG_PAGE=1;loadLogs()">查询日志</button>
+          <button class="btn btn-sm btn-gray" onclick="resetLogFilters()">重置筛选</button>
+        </div>
+        <div class="row">
+          <span class="muted">单页条数</span>
+          <select id="f-pagesize" style="width:82px;padding:4px 8px" onchange="LOG_PAGE=1;loadLogs()">
+            <option value="20">20</option>
+            <option value="50" selected>50</option>
+            <option value="100">100</option>
+            <option value="200">200</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- AI 一键分析 & 多格式导出操作条 -->
+      <div class="select-bar">
+        <div class="row">
+          <b style="color:#5b21b6">已选择 <span id="sel-count">0</span> 条日志</b>
+          <button class="btn btn-sm btn-outline" onclick="selectAllCurrentPage(true)">全选当前页</button>
+          <button class="btn btn-sm btn-outline" onclick="clearSelectedLogs()">清空勾选</button>
+          <input id="ai-question" placeholder="可选：输入排查关注点（如：是否遭受 SSH 爆破或 OOM 异常）" style="width:290px;padding:5px 8px;font-size:12.5px" />
+          <select id="ai-mode" style="width:155px;padding:5px 8px;font-size:12.5px">
+            <option value="auto">自动引擎(LLM+离线兜底)</option>
+            <option value="llm">强制 AI 大模型</option>
+            <option value="offline">离线专家引擎(零联网)</option>
+          </select>
+          <button id="btn-ai-analyze" class="btn btn-ai" onclick="runAILogAnalysis()">AI 一键分析所选日志</button>
+        </div>
+        <div class="row">
+          <button class="btn btn-sm btn-green" onclick="exportLogs('log')" title="优先导出已选日志，未勾选时导出当前筛选结果">.log</button>
+          <button class="btn btn-sm btn-green" onclick="exportLogs('csv')">.csv</button>
+          <button class="btn btn-sm btn-green" onclick="exportLogs('jsonl')">.jsonl</button>
+          <button class="btn btn-sm" onclick="exportLogs('docx')">Word (.docx)</button>
+          <button class="btn btn-sm btn-red" onclick="deleteSelectedLogs()">删除所选</button>
+        </div>
+      </div>
+
+      <div class="card" style="padding:10px">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:32px"><input id="chk-page-all" type="checkbox" onchange="selectAllCurrentPage(this.checked)" /></th>
+                <th style="width:58px">ID</th>
+                <th style="width:155px">接收时间</th>
+                <th style="width:140px">来源 IP / 主机</th>
+                <th style="width:76px">协议</th>
+                <th style="width:92px">级别</th>
+                <th style="width:130px">日志来源 / 应用</th>
+                <th>日志内容（点击查看完整详情）</th>
+              </tr>
+            </thead>
+            <tbody id="logs-tbody"></tbody>
+          </table>
+        </div>
+        <div class="row" style="justify-content:space-between;margin-top:10px;padding:0 6px">
+          <span id="logs-page-info" class="muted">共 0 条记录</span>
+          <div class="row">
+            <button class="btn btn-sm btn-outline" onclick="changeLogPage(-1)">上一页</button>
+            <span class="mono" id="logs-page-ind">1 / 1</span>
+            <button class="btn btn-sm btn-outline" onclick="changeLogPage(1)">下一页</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. AI 分析报告与历史归档 -->
+    <section id="tab-reports" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h2>AI 日志分析报告与历史归档</h2>
+          <div class="page-sub">自动以「主机 IP + 日期时间」持久化归档，融合风险评级、离线专家异常卡片、排查命令与大模型深度研判，支持导出 Word / Markdown 与打印</div>
+        </div>
+        <div class="row">
+          <button class="btn btn-ai" onclick="switchTab('logs')">去勾选日志分析</button>
+          <button class="btn btn-outline" onclick="copyActiveReport()">复制正文</button>
+          <button class="btn btn-green" onclick="downloadActiveReportMD()">导出 .md</button>
+          <button class="btn" onclick="exportActiveReportDocx()">导出 Word (.docx)</button>
+          <button class="btn btn-gray" onclick="printActiveReport()">打印报告</button>
+        </div>
+      </div>
+
+      <div id="ai-active-wrap" class="hidden">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:8px">
+            <div class="card-title" style="margin:0">当前分析报告：<span id="ai-act-title"></span> <span id="ai-act-meta" class="muted" style="font-weight:400"></span></div>
+            <span id="ai-act-risk" class="badge"></span>
+          </div>
+          <div id="ai-act-summary" style="font-size:13.5px;line-height:1.75;background:#f8fafc;border:1px solid var(--border);border-radius:6px;padding:12px 14px"></div>
+        </div>
+
+        <div class="card" id="ai-findings-card">
+          <div class="card-title">识别出的异常特征与排查命令</div>
+          <div id="ai-act-findings"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">完整分析报告正文（Markdown）</div>
+          <pre id="ai-act-content" class="code-block"></pre>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">历史 AI 分析报告检索</div>
+        <div class="filter-bar" style="margin-bottom:10px">
+          <div><label>开始日期</label><input id="rpt-start" type="date" /></div>
+          <div><label>结束日期</label><input id="rpt-end" type="date" /></div>
+          <div>
+            <label>包含主机 IP</label>
+            <input id="rpt-ip" list="rpt-ip-list" placeholder="如 192.168.1.10" />
+            <datalist id="rpt-ip-list"></datalist>
+          </div>
+          <div>
+            <label>风险评级</label>
+            <select id="rpt-risk">
+              <option value="">全部评级</option>
+              <option value="HIGH">HIGH（高危）</option>
+              <option value="MEDIUM">MEDIUM（中危）</option>
+              <option value="LOW">LOW（低危）</option>
+              <option value="NORMAL">NORMAL（正常）</option>
+            </select>
+          </div>
+          <div class="row" style="align-items:flex-end">
+            <button class="btn btn-sm" onclick="RPT_PAGE=1;loadAIReports()">查询报告</button>
+            <button class="btn btn-sm btn-gray" onclick="resetReportFilters()">重置</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>报告名称（IP+日期时间）</th><th>包含主机 IP</th><th>生成时间</th><th>引擎 / 模型</th><th>风险</th><th>条数</th><th>操作</th></tr></thead>
+            <tbody id="reports-tbody"></tbody>
+          </table>
+        </div>
+        <div class="row" style="justify-content:space-between;margin-top:10px">
+          <span id="rpt-page-info" class="muted">共 0 份报告</span>
+          <div class="row">
+            <button class="btn btn-sm btn-outline" onclick="changeReportPage(-1)">上一页</button>
+            <span class="mono" id="rpt-page-ind">1 / 1</span>
+            <button class="btn btn-sm btn-outline" onclick="changeReportPage(1)">下一页</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 远端 Rsyslog 运维 -->
+    <section id="tab-remote" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h2>远端 Linux Rsyslog 运维与集中转发</h2>
+          <div class="page-sub">一键巡检远端主机 rsyslog / journald 状态与转发合规性、下发 99-supool-rsyslogs-forward.conf 转发规则至本机 514 端口、按源快速 SSH 拉取历史日志</div>
+        </div>
+        <div class="row">
+          <button id="btn-remote-inspect" class="btn" onclick="runRemoteInspect()">一键巡检全部远端 Rsyslog</button>
+          <button class="btn btn-gray" onclick="switchTab('ssh')">管理远端主机</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">一键下发集中转发配置 & 按日志源快速拉取入库</div>
+        <div class="grid-3">
+          <div>
+            <label>选择远端主机</label>
+            <select id="rm-task-sel"><option value="">请先添加远端主机</option></select>
+          </div>
+          <div>
+            <label>本机日志服务 IP（远端主机可达地址）</label>
+            <input id="rm-target-ip" placeholder="例如：192.168.1.100" />
+          </div>
+          <div class="row" style="align-items:flex-end">
+            <div style="flex:1"><label>端口</label><input id="rm-target-port" type="number" value="514" /></div>
+            <div style="flex:1"><label>协议</label><select id="rm-target-proto"><option value="tcp">TCP (@@)</option><option value="udp">UDP (@)</option></select></div>
+          </div>
+        </div>
+        <div class="row" style="margin-top:12px;justify-content:space-between">
+          <button class="btn" onclick="pushRemoteForward()">下发 /etc/rsyslog.d/99-supool-rsyslogs-forward.conf</button>
+          <div class="row">
+            <select id="rm-pull-src" style="width:190px">
+              <option value="syslog">系统日志 (syslog/messages)</option>
+              <option value="auth">认证安全日志 (auth/secure)</option>
+              <option value="journal-err">系统错误 (journalctl -p err)</option>
+              <option value="kern">内核日志 (kern.log/dmesg)</option>
+            </select>
+            <input id="rm-pull-lines" type="number" value="100" min="10" max="1000" style="width:86px" />
+            <button class="btn btn-green" onclick="pullRemoteLogs()">SSH 快速拉取入库</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">远端 Rsyslog 巡检记录</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>巡检时间</th><th>主机</th><th>连通状态</th><th>rsyslog</th><th>journald</th><th>当前远程转发规则</th><th>/var/log 体积</th><th>合规判定</th></tr></thead>
+            <tbody id="remote-checks-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. SSH 主动采集与主机管理 -->
+    <section id="tab-ssh" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h2>SSH 主动日志采集与远端主机管理</h2>
+          <div class="page-sub">统一管理远端 Linux 主机（支持分组、跳板机、SHA-256 主机指纹强制校验、多目录 /var/log 含 .gz 断点增量采集、分台 1 分钟错峰自动调度）</div>
+        </div>
+        <div class="row">
+          <a class="btn btn-outline" href="/api/ssh/csv-template">下载 CSV 模板</a>
+          <button class="btn btn-gray" onclick="openCSVImportModal()">CSV 批量导入</button>
+          <button class="btn btn-gray" onclick="loadState()">刷新列表</button>
+          <button class="btn" onclick="openSSHModal()">+ 新增主机 / 采集任务</button>
+        </div>
+      </div>
+
+      <div id="ssh-schedule-banner" class="alert-box alert-info">
+        当前所有 SSH 主机均处于「仅手动采集」模式，点击「立即采集」即可执行断点增量拉取。
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>分组 / 名称</th>
+                <th>主机地址</th>
+                <th>认证 / 跳板机</th>
+                <th>远程日志目录</th>
+                <th>自动周期 / 天数</th>
+                <th>主机指纹</th>
+                <th>采集状态</th>
+                <th style="width:240px">操作</th>
+              </tr>
+            </thead>
+            <tbody id="ssh-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. 系统与 AI 设置 -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h2>系统设置与 AI 模型配置</h2>
+          <div class="page-sub">配置本地 514 监听与访问白名单、并发与托盘自启动、日志分目录归档存储策略，以及 AI 大模型接口</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- 左列：服务监听、ACL、运行参数、托盘、存储策略 -->
+        <div class="card">
+          <div class="card-title">本地 Rsyslog 服务监听（默认 514 端口）</div>
+          <div class="grid-3">
+            <div class="field"><label class="chk-box" style="margin-top:18px"><input id="cfg-tcp-en" type="checkbox" /> 启用 TCP</label></div>
+            <div class="field"><label>TCP 监听地址</label><input id="cfg-tcp-host" placeholder="0.0.0.0" /></div>
+            <div class="field"><label>TCP 端口</label><input id="cfg-tcp-port" type="number" min="1" max="65535" /></div>
+          </div>
+          <div class="grid-3">
+            <div class="field"><label class="chk-box" style="margin-top:18px"><input id="cfg-udp-en" type="checkbox" /> 启用 UDP</label></div>
+            <div class="field"><label>UDP 监听地址</label><input id="cfg-udp-host" placeholder="0.0.0.0" /></div>
+            <div class="field"><label>UDP 端口</label><input id="cfg-udp-port" type="number" min="1" max="65535" /></div>
+          </div>
+          <div class="row" style="margin-bottom:10px">
+            <label class="chk-box"><input id="cfg-auto-svc" type="checkbox" /> 启动软件时自动开启 514 监听服务</label>
+            <label class="chk-box"><input id="cfg-ipv6" type="checkbox" /> 显式启用 IPv6 监听与客户端访问</label>
+          </div>
+          <div class="field">
+            <label>客户端访问控制白名单（IP 或 CIDR 网段，每行一条；留空默认允许全部 IPv4 客户端）</label>
+            <textarea id="cfg-acl" rows="3" placeholder="192.168.1.10&#10;10.0.0.0/24"></textarea>
+          </div>
+
+          <div class="card-title" style="margin-top:16px">运行参数与 Windows 托盘 / 开机自启动</div>
+          <div class="grid-2">
+            <div class="field"><label>SSH 最大并发线程数</label><input id="cfg-max-conc" type="number" min="1" max="128" /></div>
+            <div class="field"><label>单机 SSH 超时（秒）</label><input id="cfg-ssh-timeout" type="number" min="3" max="120" /></div>
+            <div class="field"><label>最大保留采集历史批次数</label><input id="cfg-max-batches" type="number" min="1" max="1000" /></div>
+            <div class="field"><label>日志中心自动刷新间隔（分钟）</label><input id="cfg-refresh-min" type="number" min="1" max="1440" /></div>
+          </div>
+          <div class="row" style="margin:6px 0 10px">
+            <label class="chk-box"><input id="cfg-min-tray" type="checkbox" /> 关闭窗口时隐藏到系统托盘</label>
+            <label class="chk-box"><input id="cfg-autostart" type="checkbox" /> Windows 开机自启动</label>
+            <label class="chk-box"><input id="cfg-autostart-min" type="checkbox" /> 自启动时静默最小化 (--minimized)</label>
+          </div>
+
+          <div class="card-title" style="margin-top:16px">存储与按源 IP 归档策略</div>
+          <div style="margin-bottom:8px">
+            <label class="chk-box"><input id="cfg-archive-en" type="checkbox" /> 同步归档保存为本地按来源 IP 分目录 .log 文件</label>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label>日志归档根目录</label><input id="cfg-log-dir" placeholder="logs" /></div>
+            <div class="field"><label>日志保留天数</label><input id="cfg-ret-days" type="number" min="1" max="3650" /></div>
+          </div>
+          <div class="grid-3">
+            <div class="field"><label>单文件轮转上限 (MB)</label><input id="cfg-max-file-mb" type="number" min="1" max="4096" /></div>
+            <div class="field"><label>总归档容量上限 (GB)</label><input id="cfg-max-total-gb" type="number" min="1" max="10240" /></div>
+            <div class="field"><label>数据库最大日志条数</label><input id="cfg-max-db-logs" type="number" min="1000" max="5000000" /></div>
+          </div>
+
+          <div class="row" style="margin-top:12px">
+            <button class="btn" onclick="saveSettings(true)">保存并重启 514 服务</button>
+            <button class="btn btn-gray" onclick="saveSettings(false)">仅保存配置</button>
+            <button class="btn btn-red btn-sm" onclick="purgeLogsNow()">立即清理过期日志</button>
+          </div>
+        </div>
+
+        <!-- 右列：AI 接口配置与安全环境状态 -->
+        <div>
+          <div class="card">
+            <div class="card-title">AI 大模型分析配置（自动适配 OpenAI / DeepSeek / Ollama / LM Studio / vLLM）</div>
+            <div class="muted" style="margin-bottom:10px;line-height:1.6">
+              支持自动适配 <code>/v1/chat/completions</code>、<code>/v1/completions</code> 与 <code>/v1</code> Base URL；按服务器归组折叠去重并按输入 Token 上限自动分批。未启用外部模型或调用异常时，自动由内置 <b>数普离线智能日志专家引擎</b> 完成零联网诊断。
+            </div>
+            <div style="margin-bottom:10px">
+              <label class="chk-box"><input id="cfg-ai-en" type="checkbox" /> 启用外部 / 内网 AI 大模型</label>
+            </div>
+            <div class="field">
+              <label>API URL</label>
+              <input id="cfg-ai-url" placeholder="http://127.0.0.1:11434/v1/chat/completions 或 http://127.0.0.1:1234/v1/completions" />
+            </div>
+            <div class="grid-2">
+              <div class="field"><label>模型名称（Model）</label><input id="cfg-ai-model" placeholder="qwen2.5:7b / gemma-4-e4b-it / deepseek-chat" /></div>
+              <div class="field"><label>API Key <span id="cfg-ai-key-status" class="muted" style="font-weight:400"></span></label><input id="cfg-ai-key" type="password" placeholder="留空表示保留已保存密钥" autocomplete="off" /></div>
+            </div>
+            <div class="grid-3">
+              <div class="field"><label>超时时间（秒，最大 600）</label><input id="cfg-ai-timeout" type="number" min="5" max="600" /></div>
+              <div class="field"><label>输入 Tokens 上限</label><input id="cfg-ai-tokens" type="number" min="1000" max="128000" /></div>
+              <div class="field"><label>Temperature (0~2)</label><input id="cfg-ai-temp" type="number" step="0.1" min="0" max="2" /></div>
+            </div>
+            <div class="field">
+              <label>补充分析提示词（可选）</label>
+              <input id="cfg-ai-prompt" placeholder="例如：重点关注 SSH 入侵溯源、OOM 与数据库异常" />
+            </div>
+            <div class="row" style="margin-top:12px">
+              <button class="btn" onclick="saveAIConfig(false)">加密保存 AI 配置</button>
+              <button class="btn btn-gray" onclick="testAIConnection()">测试 AI 连通性</button>
+              <button class="btn btn-red btn-sm" onclick="saveAIConfig(true)">清除已存 API Key</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">安全存储与运行环境状态</div>
+            <div class="security-box" id="env-status-box"></div>
+            <div class="row" style="margin-top:12px">
+              <a class="btn btn-green" href="/api/db/backup">一键热备份 SQLite 数据库 (.db)</a>
+              <span class="muted">采用 SQLite VACUUM INTO 无锁一致性热备份</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 弹窗 1：日志完整详情（单条/多选查看、Word导出、打印） -->
+<div id="log-detail-modal" class="modal-mask" onclick="if(event.target===this) closeModal('log-detail-modal')">
+  <div class="modal-dialog">
+    <div class="modal-head">
+      <h3 id="log-detail-title">日志完整详情</h3>
+      <button class="modal-close" onclick="closeModal('log-detail-modal')">&times;</button>
+    </div>
+    <div class="modal-body" id="log-detail-body"></div>
+    <div class="modal-foot">
+      <button class="btn btn-gray" onclick="printLogDetails()">打印</button>
+      <button class="btn" onclick="exportDetailLogsDocx()">导出 Word (.docx)</button>
+      <button class="btn btn-outline" onclick="closeModal('log-detail-modal')">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 弹窗 2：新增/编辑 SSH 主机与主动采集任务 -->
+<div id="ssh-modal" class="modal-mask" onclick="if(event.target===this) closeModal('ssh-modal')">
+  <div class="modal-dialog">
+    <div class="modal-head">
+      <h3 id="ssh-modal-title">新增远端主机 / SSH 采集任务</h3>
+      <button class="modal-close" onclick="closeModal('ssh-modal')">&times;</button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="ssh-id" value="0" />
+      <div class="grid-3">
+        <div class="field"><label>分组</label><input id="ssh-group" value="默认分组" /></div>
+        <div class="field"><label>主机 / 任务名称（留空自动用主机地址）</label><input id="ssh-name" placeholder="web-node-01" /></div>
+        <div class="field"><label>备注</label><input id="ssh-note" placeholder="可选备注" /></div>
+      </div>
+      <div class="grid-3">
+        <div class="field"><label>SSH 主机地址 *</label><input id="ssh-host" placeholder="192.168.1.20" /></div>
+        <div class="field"><label>端口</label><input id="ssh-port" type="number" value="22" min="1" max="65535" /></div>
+        <div class="field"><label>用户名 *</label><input id="ssh-user" value="root" /></div>
+      </div>
+      <div class="grid-3">
+        <div class="field">
+          <label>认证方式</label>
+          <select id="ssh-auth" onchange="syncSSHAuthUI()">
+            <option value="password">密码认证</option>
+            <option value="private_key">SSH 私钥认证（粘贴或导入文件）</option>
+            <option value="key_file">本地私钥文件路径</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>跳板机（可选）</label>
+          <select id="ssh-jump"><option value="0">直连（不使用跳板机）</option></select>
+        </div>
+        <div class="field"><label>自动采集周期（分钟）/ 拉取天数</label>
+          <div class="row"><input id="ssh-interval" type="number" value="60" min="1" style="flex:1" /><input id="ssh-days" type="number" value="1" min="1" max="90" style="flex:1" /></div>
+        </div>
+      </div>
+
+      <div id="ssh-pass-wrap" class="field">
+        <label>SSH 密码（AES-256-GCM 加密保存；编辑时留空保持原密码）</label>
+        <input id="ssh-pass" type="password" autocomplete="off" placeholder="输入 SSH 密码" />
+      </div>
+
+      <div id="ssh-keytext-wrap" class="hidden">
+        <div class="row" style="margin-bottom:6px">
+          <button type="button" class="btn btn-sm btn-outline" onclick="pickSSHKeyFile()">从本地读取私钥文件</button>
+          <input type="file" id="ssh-key-file-input" class="hidden" onchange="readLocalKeyInput(this)" />
+          <span id="ssh-key-fname" class="muted">支持 .pem / .key / id_rsa 等私钥文件</span>
+        </div>
+        <div class="field">
+          <label>SSH 私钥内容（PEM 格式，编辑时留空保留原私钥）</label>
+          <textarea id="ssh-privkey" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+        </div>
+      </div>
+
+      <div id="ssh-keyfile-wrap" class="field hidden">
+        <label>本机私钥文件路径（如 /home/ops/.ssh/id_rsa 或 C:\Users\ops\.ssh\id_rsa）</label>
+        <input id="ssh-keypath" placeholder="/root/.ssh/id_rsa" />
+      </div>
+
+      <div id="ssh-passphrase-wrap" class="field hidden">
+        <label>私钥口令 Passphrase（可选）</label>
+        <input id="ssh-passphrase" type="password" autocomplete="off" />
+      </div>
+
+      <div class="field">
+        <div class="row" style="justify-content:space-between;margin-bottom:4px">
+          <label style="margin:0">远程增量采集日志目录（可添加多个，默认 /var/log）</label>
+          <button type="button" class="btn btn-sm btn-outline" onclick="addRemoteDirInput('')">+ 添加目录</button>
+        </div>
+        <div id="ssh-dirs-wrap"></div>
+      </div>
+
+      <div class="hostkey-box">
+        <div class="row" style="justify-content:space-between;margin-bottom:6px">
+          <b style="font-size:12.5px">SSH 主机公钥指纹校验（增量采集强制校验 SHA-256）</b>
+          <button type="button" class="btn btn-sm btn-gray" onclick="probeHostKey()">探测远程主机指纹</button>
+        </div>
+        <div class="field"><input id="ssh-fp" placeholder="点击「探测远程主机指纹」自动获取 SHA256:..." /></div>
+        <label class="chk-box"><input id="ssh-trusted" type="checkbox" /> 我已核对并确认信任上述远程主机 SHA-256 指纹</label>
+      </div>
+
+      <div style="margin-top:10px">
+        <label class="chk-box"><input id="ssh-enabled" type="checkbox" /> 开启自动分台错峰采集（逐台延后 1 分钟启动，超过 60 台自动扩大周期）</label>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span id="ssh-test-hint" class="muted" style="margin-right:auto"></span>
+      <button type="button" class="btn btn-gray" onclick="testSSHModalConn()">测试 SSH 连通</button>
+      <button type="button" class="btn btn-outline" onclick="closeModal('ssh-modal')">取消</button>
+      <button type="button" class="btn" onclick="saveSSHTask()">加密保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 弹窗 3：CSV 批量导入 SSH 主机 -->
+<div id="csv-modal" class="modal-mask" onclick="if(event.target===this) closeModal('csv-modal')">
+  <div class="modal-dialog" style="max-width:660px">
+    <div class="modal-head">
+      <h3>CSV 批量导入远端主机</h3>
+      <button class="modal-close" onclick="closeModal('csv-modal')">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="muted" style="margin-bottom:8px;line-height:1.6">
+        支持选择本地 UTF-8 CSV 文件或直接粘贴内容（兼容 12 列完整模板及 8 列简版格式：<code>分组,主机名,IP,端口,用户名,认证方式,密码或私钥路径,日志目录,周期,天数,自动采集,备注</code>）。
+      </div>
+      <div class="row" style="margin-bottom:8px">
+        <input type="file" id="csv-file-input" accept=".csv,.txt" onchange="loadCSVFileIntoTextarea(this)" style="width:auto" />
+        <a class="btn btn-sm btn-outline" href="/api/ssh/csv-template">下载标准模板</a>
+      </div>
+      <textarea id="csv-text" rows="7" placeholder="生产组,web-01,192.168.10.11,22,root,password,YourPass,/var/log;/var/log/nginx,60,1,否,前端节点"></textarea>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-outline" onclick="closeModal('csv-modal')">取消</button>
+      <button class="btn" onclick="submitCSVImport()">开始批量导入</button>
+    </div>
+  </div>
+</div>
+
+<!-- 全局 Toast 容器 -->
+<div id="toast-container" class="toast-container"></div>
+
+<script src="logo-data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
