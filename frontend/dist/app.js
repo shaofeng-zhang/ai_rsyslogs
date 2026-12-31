@@ -1440,16 +1440,13 @@ function renderSSHTasks() {
 
   const tb = document.getElementById("ssh-tbody");
   if (!tasks.length) {
-    tb.innerHTML = '<tr><td colspan="8" class="empty-cell">暂无远端主机 / SSH 采集任务，点击右上角「新增主机 / 采集任务」或「CSV 批量导入」</td></tr>';
+    tb.innerHTML = '<tr><td colspan="7" class="empty-cell">暂无远端主机 / SSH 采集任务，点击右上角「新增主机 / 采集任务」或「CSV 批量导入」</td></tr>';
     return;
   }
 
   tb.innerHTML = tasks.map((t) => {
     const dirs = (t.remotePath || "/var/log").split("\n").filter(Boolean);
     const jumpLabel = t.jumpTaskId && taskMap[t.jumpTaskId] ? `<div class="muted">跳板机: ${esc(taskMap[t.jumpTaskId].name)}</div>` : "";
-    const fpBadge = t.hostKeyTrusted
-      ? `<span class="badge b-OK" title="${esc(t.expectedFingerprint)}">已信任</span>`
-      : '<span class="badge b-WARN">待探测信任</span>';
     const modeBadge = t.enabled ? '<span class="badge b-OK">自动错峰</span>' : '<span class="badge b-UNKNOWN">仅手动</span>';
     return `<tr>
       <td><span class="badge b-proto">${esc(t.groupName)}</span><div style="margin-top:3px"><b>${esc(t.name)}</b></div><div class="muted">${esc(t.note || "")}</div></td>
@@ -1457,7 +1454,6 @@ function renderSSHTasks() {
       <td><code>${esc(t.authType)}</code>${jumpLabel}</td>
       <td>${dirs.map((d) => `<div><code>${esc(d)}</code></div>`).join("")}</td>
       <td>${t.intervalMinutes} 分钟 / 近 ${t.recentDays} 天</td>
-      <td>${fpBadge}</td>
       <td>${modeBadge}<div class="muted" style="margin-top:3px">${esc(t.lastStatus || "未执行")}</div>${t.lastError ? `<div class="muted" style="color:var(--crit);max-width:180px;word-break:break-all">${esc(t.lastError)}</div>` : ""}</td>
       <td style="white-space:nowrap">
         <button class="btn btn-sm btn-green" onclick="runSSHTaskNow(${t.id})">立即采集</button>
@@ -1502,7 +1498,7 @@ function openSSHModal() {
   document.getElementById("ssh-modal-title").textContent = "新增远端主机 / SSH 采集任务";
   document.getElementById("ssh-id").value = "0";
   document.getElementById("ssh-group").value = "默认分组";
-  ["ssh-name", "ssh-note", "ssh-host", "ssh-pass", "ssh-privkey", "ssh-keypath", "ssh-passphrase", "ssh-fp"].forEach((id) => {
+  ["ssh-name", "ssh-note", "ssh-host", "ssh-pass", "ssh-privkey", "ssh-keypath", "ssh-passphrase"].forEach((id) => {
     document.getElementById(id).value = "";
   });
   document.getElementById("ssh-port").value = "22";
@@ -1510,7 +1506,6 @@ function openSSHModal() {
   document.getElementById("ssh-auth").value = "password";
   document.getElementById("ssh-interval").value = "60";
   document.getElementById("ssh-days").value = "1";
-  document.getElementById("ssh-trusted").checked = false;
   document.getElementById("ssh-enabled").checked = false;
   document.getElementById("ssh-test-hint").textContent = "";
   document.getElementById("ssh-dirs-wrap").innerHTML = "";
@@ -1538,8 +1533,6 @@ function editSSHTask(id) {
   document.getElementById("ssh-passphrase").value = "";
   document.getElementById("ssh-interval").value = String(t.intervalMinutes || 60);
   document.getElementById("ssh-days").value = String(t.recentDays || 1);
-  document.getElementById("ssh-fp").value = t.expectedFingerprint || "";
-  document.getElementById("ssh-trusted").checked = !!t.hostKeyTrusted;
   document.getElementById("ssh-enabled").checked = !!t.enabled;
   document.getElementById("ssh-test-hint").textContent = "";
   document.getElementById("ssh-dirs-wrap").innerHTML = "";
@@ -1568,8 +1561,8 @@ function collectSSHFormPayload() {
     remotePath: getRemoteDirsValue(),
     intervalMinutes: parseInt(document.getElementById("ssh-interval").value, 10) || 60,
     recentDays: parseInt(document.getElementById("ssh-days").value, 10) || 1,
-    expectedFingerprint: document.getElementById("ssh-fp").value.trim(),
-    hostKeyTrusted: document.getElementById("ssh-trusted").checked,
+    expectedFingerprint: "",
+    hostKeyTrusted: true,
     enabled: document.getElementById("ssh-enabled").checked,
   };
 }
@@ -1596,26 +1589,6 @@ function readLocalKeyInput(input) {
     document.getElementById("ssh-key-fname").textContent = "已读取：" + file.name;
   };
   reader.readAsText(file);
-}
-
-async function probeHostKey() {
-  const host = document.getElementById("ssh-host").value.trim();
-  const port = parseInt(document.getElementById("ssh-port").value, 10) || 22;
-  if (!host) { appNotify("warn", "缺少主机地址", "请先填写 SSH 主机地址再探测指纹。", "SSH 采集"); return; }
-  document.getElementById("ssh-test-hint").textContent = "正在探测远程主机公钥指纹...";
-  const d = await apiFetch("/api/ssh/probe", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ host, port }),
-  });
-  if (d.ok && d.result) {
-    document.getElementById("ssh-fp").value = d.result.fingerprintSha256;
-    document.getElementById("ssh-test-hint").textContent = `获取成功 (${d.result.keyType})，请核对后勾选信任`;
-    appNotify("success", "远程主机指纹获取成功", `主机 ${host}:${port}\n密钥类型：${d.result.keyType}\nSHA-256：${d.result.fingerprintSha256}`, "SSH 采集");
-  } else {
-    document.getElementById("ssh-test-hint").textContent = "探测失败：" + (d.error || "");
-    appNotify("error", "探测主机指纹失败", d.error || "探测失败", "SSH 采集");
-  }
 }
 
 async function testSSHModalConn() {

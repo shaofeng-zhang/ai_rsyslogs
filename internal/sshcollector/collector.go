@@ -193,12 +193,8 @@ func ProbeHostKey(host string, port int, timeoutSec int) (model.SSHHostKeyProbeR
 	return model.SSHHostKeyProbeResult{}, errors.New("未能获取到远程主机公钥指纹")
 }
 
-// dialTaskSSH 统一建立到目标主机的 SSH 连接（支持密码/私钥文本/私钥文件认证、主机指纹校验以及跳板机转发）。
-func (m *Manager) dialTaskSSH(ctx context.Context, task model.SSHTaskRecord, timeout time.Duration, requireFingerprint bool) (*ssh.Client, func(), error) {
-	if requireFingerprint && (!task.HostKeyTrusted || strings.TrimSpace(task.ExpectedFingerprint) == "") {
-		return nil, nil, errors.New("未信任远程主机指纹，请先探测并确认主机指纹后再连接")
-	}
-
+// dialTaskSSH 统一建立到目标主机的 SSH 连接（支持密码/私钥文本/私钥文件认证、默认自动信任远程主机指纹以及跳板机转发）。
+func (m *Manager) dialTaskSSH(ctx context.Context, task model.SSHTaskRecord, timeout time.Duration, _ bool) (*ssh.Client, func(), error) {
 	targetCfg, secretsToRedact, err := m.buildClientConfig(task, timeout)
 	if err != nil {
 		return nil, nil, err
@@ -267,29 +263,35 @@ func (m *Manager) buildClientConfig(task model.SSHTaskRecord, timeout time.Durat
 		return nil, nil, err
 	}
 
-	var hostKeyCb ssh.HostKeyCallback
-	expectedFP := strings.TrimSpace(task.ExpectedFingerprint)
-	if task.HostKeyTrusted && expectedFP != "" {
-		hostKeyCb = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
-			actualFP := ssh.FingerprintSHA256(key)
-			if actualFP != expectedFP {
-				return fmt.Errorf("SSH 主机密钥指纹不匹配！预期 %s，实际 %s，已拒绝连接以防中间人攻击", expectedFP, actualFP)
-			}
-			return nil
-		}
-	} else {
-		hostKeyCb = ssh.InsecureIgnoreHostKey()
-	}
-
+	// 默认自动信任远程主机 SSH 公钥指纹，免除手工探测与校验步骤
 	return &ssh.ClientConfig{
 		User:            task.Username,
 		Auth:            authMethods,
-		HostKeyCallback: hostKeyCb,
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         timeout,
 	}, secretsToRedact, nil
 }
 
-// TestConnection 测试 SSH 主机连通性、主机指纹校验、身份认证、系统信息以及目标日志目录可访问性。
+// sudoNonRootPreamble 针对非 root 用户默认检测并启用免密 sudo（sudo -n），root 用户直连不加 sudo。
+const sudoNonRootPreamble = `SUDO=""
+if [ "$(id -u)" -ne 0 ] && (sudo -n true 2>/dev/null || sudo -n -l >/dev/null 2>&1); then
+  SUDO="sudo -n"
+fi`
+
+// BuildTestDirReadableCmd 构造目录/文件可读性检测命令（非 root 用户默认通过免密 sudo 检测）。
+func BuildTestDirReadableCmd(dir string) string {
+	q := shellQuote(dir)
+	return fmt.Sprintf(`%s
+if [ -n "$SUDO" ] && $SUDO test -e %s && $SUDO test -r %s; then
+  echo "OK:sudo"
+elif [ -e %s ] && [ -r %s ]; then
+  echo "OK:direct"
+else
+  echo "NOACCESS"
+fi`, sudoNonRootPreamble, q, q, q, q)
+}
+
+// TestConnection 测试 SSH 主机连通性、身份认证、系统信息以及目标日志目录可访问性（非 root 自动启用免密 sudo）。
 func (m *Manager) TestConnection(ctx context.Context, task model.SSHTaskRecord, timeoutSec int) (string, error) {
 	if strings.TrimSpace(task.Host) == "" {
 		return "", errors.New("SSH 主机地址不能为空")
@@ -322,19 +324,26 @@ func (m *Manager) TestConnection(ctx context.Context, task model.SSHTaskRecord, 
 
 	dirs := SplitRemoteDirs(remoteDir)
 	var unreadable []string
+	usedSudo := false
 	for _, d := range dirs {
-		checkCmd := fmt.Sprintf(`if [ -e %s ] && [ -r %s ]; then echo "OK"; else echo "NOACCESS"; fi`, shellQuote(d), shellQuote(d))
-		out, cmdErr := runSSHCommand(ctx, client, checkCmd, timeout)
-		if cmdErr != nil || strings.TrimSpace(string(out)) != "OK" {
+		out, cmdErr := runSSHCommand(ctx, client, BuildTestDirReadableCmd(d), timeout)
+		res := strings.TrimSpace(string(out))
+		if cmdErr != nil || !strings.HasPrefix(res, "OK") {
 			unreadable = append(unreadable, d)
+		} else if res == "OK:sudo" {
+			usedSudo = true
 		}
 	}
 	elapsedMs := time.Since(start).Milliseconds()
+	sudoNote := ""
+	if usedSudo {
+		sudoNote = "，已自动启用 sudo 免密读取"
+	}
 
 	if len(unreadable) == 0 {
-		return fmt.Sprintf("SSH 连接成功（%s，全部 %d 个日志目录可读，耗时 %d ms）", infoSummary, len(dirs), elapsedMs), nil
+		return fmt.Sprintf("SSH 连接成功（%s，全部 %d 个日志目录可读%s，耗时 %d ms）", infoSummary, len(dirs), sudoNote, elapsedMs), nil
 	}
-	return fmt.Sprintf("SSH 认证成功（%s，耗时 %d ms），但以下目录不存在或无读取权限：%s", infoSummary, elapsedMs, strings.Join(unreadable, ", ")), nil
+	return fmt.Sprintf("SSH 认证成功（%s%s，耗时 %d ms），但以下目录不存在或无读取权限：%s", infoSummary, sudoNote, elapsedMs, strings.Join(unreadable, ", ")), nil
 }
 
 // Start 启动后台分台错峰自动采集调度器。
@@ -526,13 +535,6 @@ func (m *Manager) executeTask(ctx context.Context, task model.SSHTaskRecord) (in
 	}
 	task.RemotePath = normalizedDir
 
-	if !task.HostKeyTrusted || strings.TrimSpace(task.ExpectedFingerprint) == "" {
-		msg := "未信任远程主机指纹，请先在主机编辑页探测并确认主机指纹后再执行增量采集"
-		m.store.UpdateSSHTaskStatus(task.ID, "等待信任指纹", msg)
-		m.store.RecordSSHBatch(task.ID, startedAt, "等待信任指纹", 0, msg, maxBatches)
-		return 0, errors.New(msg)
-	}
-
 	var lastErr error
 	for attempt := 0; attempt <= sshMaxRetries; attempt++ {
 		if attempt > 0 {
@@ -550,7 +552,7 @@ func (m *Manager) executeTask(ctx context.Context, task model.SSHTaskRecord) (in
 			return count, nil
 		}
 		lastErr = err
-		if strings.Contains(err.Error(), "主机密钥指纹不匹配") || strings.Contains(err.Error(), "认证凭据") {
+		if strings.Contains(err.Error(), "认证凭据") {
 			break
 		}
 	}
@@ -565,7 +567,7 @@ func (m *Manager) executeTask(ctx context.Context, task model.SSHTaskRecord) (in
 }
 
 func (m *Manager) collectOnce(ctx context.Context, task model.SSHTaskRecord, sshTimeout time.Duration) (int, error) {
-	client, cleanup, err := m.dialTaskSSH(ctx, task, sshTimeout, true)
+	client, cleanup, err := m.dialTaskSSH(ctx, task, sshTimeout, false)
 	if err != nil {
 		return 0, err
 	}
@@ -675,18 +677,54 @@ func (m *Manager) parseSignerWithOptionalPassphrase(pemBytes []byte, passphraseE
 	return signer, nil
 }
 
+// BuildDiscoverLogFilesCmd 构造远程日志目录扫描命令（非 root 用户默认通过免密 sudo 扫描并读取文件元数据）。
+func BuildDiscoverLogFilesCmd(targetPath string, recentDays int, maxFiles int) string {
+	if recentDays <= 0 {
+		recentDays = 1
+	}
+	if maxFiles <= 0 {
+		maxFiles = maxFilesPerTaskRun
+	}
+	q := shellQuote(targetPath)
+	findArgs := fmt.Sprintf(
+		`%s -maxdepth 3 -type f -readable ! -name 'wtmp*' ! -name 'btmp*' ! -name 'lastlog*' ! -name 'faillog*' ! -name '*.journal*' ! -name '*.bin' ! -name '*.db' ! -name '*.sqlite*' ! -name '*.xz' ! -name '*.bz2' ! -name '*.tar*' ! -name '*.zip' -mtime -%d -exec stat -c '%%i|%%s|%%Y|%%n' {} +`,
+		q, recentDays+1,
+	)
+	return fmt.Sprintf(`export LC_ALL=C
+%s
+if [ -n "$SUDO" ] && $SUDO test -e %s 2>/dev/null; then
+  $SUDO find %s 2>/dev/null | head -n %d
+else
+  find %s 2>/dev/null | head -n %d
+fi`, sudoNonRootPreamble, q, findArgs, maxFiles, findArgs, maxFiles)
+}
+
+// BuildReadRemoteFileCmd 构造远程日志增量读取命令（支持 .gz 解压与字节偏移读取，非 root 用户默认使用 sudo 免密模式）。
+func BuildReadRemoteFileCmd(remotePath string, compressed bool, lastOffset int64, readLen int64) string {
+	q := shellQuote(remotePath)
+	if compressed {
+		return fmt.Sprintf(`%s
+if [ -n "$SUDO" ]; then
+  $SUDO gzip -dc %s 2>/dev/null | head -c %d
+else
+  gzip -dc %s 2>/dev/null | head -c %d
+fi`, sudoNonRootPreamble, q, maxChunkBytesPerRun, q, maxChunkBytesPerRun)
+	}
+	return fmt.Sprintf(`%s
+if [ -n "$SUDO" ]; then
+  $SUDO tail -c +%d %s 2>/dev/null | head -c %d
+else
+  tail -c +%d %s 2>/dev/null | head -c %d
+fi`, sudoNonRootPreamble, lastOffset+1, q, readLen, lastOffset+1, q, readLen)
+}
+
 func discoverRemoteLogFiles(ctx context.Context, client *ssh.Client, targetPath string, recentDays int, cmdTimeout time.Duration) ([]remoteFileMeta, error) {
 	if recentDays <= 0 {
 		recentDays = 1
 	}
 	cutoffEpoch := time.Now().AddDate(0, 0, -recentDays).Unix()
 
-	cmd := fmt.Sprintf(
-		`find %s -maxdepth 3 -type f -readable ! -name 'wtmp*' ! -name 'btmp*' ! -name 'lastlog*' ! -name 'faillog*' ! -name '*.journal*' ! -name '*.bin' ! -name '*.db' ! -name '*.sqlite*' ! -name '*.xz' ! -name '*.bz2' ! -name '*.tar*' ! -name '*.zip' -mtime -%d -exec stat -c '%%i|%%s|%%Y|%%n' {} + 2>/dev/null | head -n %d`,
-		shellQuote(targetPath),
-		recentDays+1,
-		maxFilesPerTaskRun,
-	)
+	cmd := BuildDiscoverLogFilesCmd(targetPath, recentDays, maxFilesPerTaskRun)
 
 	out, err := runSSHCommand(ctx, client, cmd, cmdTimeout)
 	if err != nil && len(bytes.TrimSpace(out)) == 0 {
@@ -738,7 +776,7 @@ func (m *Manager) collectRemoteFile(ctx context.Context, client *ssh.Client, tas
 		if lastOffset >= meta.Size && meta.Size > 0 {
 			return 0, nil
 		}
-		cmd = fmt.Sprintf(`gzip -dc %s 2>/dev/null | head -c %d`, shellQuote(meta.Path), maxChunkBytesPerRun)
+		cmd = BuildReadRemoteFileCmd(meta.Path, true, 0, maxChunkBytesPerRun)
 		newOffset = meta.Size
 	} else {
 		if lastOffset > meta.Size {
@@ -751,7 +789,7 @@ func (m *Manager) collectRemoteFile(ctx context.Context, client *ssh.Client, tas
 		if readLen > maxChunkBytesPerRun {
 			readLen = maxChunkBytesPerRun
 		}
-		cmd = fmt.Sprintf(`tail -c +%d %s 2>/dev/null | head -c %d`, lastOffset+1, shellQuote(meta.Path), readLen)
+		cmd = BuildReadRemoteFileCmd(meta.Path, false, lastOffset, readLen)
 		newOffset = lastOffset + readLen
 	}
 

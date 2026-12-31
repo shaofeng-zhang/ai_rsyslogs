@@ -12,22 +12,22 @@ import (
 	"supool_rsyslogs/internal/parser"
 )
 
-// 远端 Linux rsyslog 状态与转发合规巡检脚本
+// 远端 Linux rsyslog 状态与转发合规巡检脚本（非 root 用户默认启用 sudo 免密读取）
 const remoteRsyslogInspectScript = `
 export LC_ALL=C
 SUDO=""
-if [ "$(id -u)" -ne 0 ] && sudo -n true 2>/dev/null; then
+if [ "$(id -u)" -ne 0 ] && (sudo -n true 2>/dev/null || sudo -n -l >/dev/null 2>&1); then
     SUDO="sudo -n"
 fi
 echo "===RSYSLOG_SVC==="
 echo "rsyslog=$(systemctl is-active rsyslog 2>/dev/null || service rsyslog status >/dev/null 2>&1 && echo active || echo inactive)"
 echo "journald=$(systemctl is-active systemd-journald 2>/dev/null)"
-echo "rsyslog_remote=$(grep -Eh '^[[:space:]]*(\*\.\*|[^#].*@@?)' /etc/rsyslog.conf /etc/rsyslog.d/*.conf 2>/dev/null | grep -E '@@?[0-9A-Za-z._:-]+' | head -n 5 | tr '\n' ';')"
+echo "rsyslog_remote=$($SUDO grep -Eh '^[[:space:]]*(\*\.\*|[^#].*@@?)' /etc/rsyslog.conf /etc/rsyslog.d/*.conf 2>/dev/null | grep -E '@@?[0-9A-Za-z._:-]+' | head -n 5 | tr '\n' ';')"
 echo "var_log_size=$($SUDO du -sh /var/log 2>/dev/null | awk '{print $1}')"
 echo "===RECENT_LOG==="
-if [ -r /var/log/syslog ]; then
+if $SUDO test -r /var/log/syslog 2>/dev/null; then
     $SUDO tail -n 10 /var/log/syslog 2>/dev/null
-elif [ -r /var/log/messages ]; then
+elif $SUDO test -r /var/log/messages 2>/dev/null; then
     $SUDO tail -n 10 /var/log/messages 2>/dev/null
 else
     $SUDO journalctl -n 10 --no-pager 2>/dev/null
@@ -55,7 +55,7 @@ func BuildConfigureForwardScript(targetHost string, port int, protocol string) (
 set -e
 SUDO=""
 if [ "$(id -u)" -ne 0 ]; then
-    if sudo -n true 2>/dev/null; then
+    if sudo -n true 2>/dev/null || sudo -n -l >/dev/null 2>&1; then
         SUDO="sudo -n"
     else
         echo "NEED_SUDO" >&2
@@ -73,7 +73,7 @@ echo "CONFIGURED:%s"
 `, rule, rule), nil
 }
 
-// BuildPullLogsScript 构造远端指定日志源（syslog / auth / journal-err / kern）快速拉取脚本。
+// BuildPullLogsScript 构造远端指定日志源（syslog / auth / journal-err / kern）快速拉取脚本（非 root 用户默认启用 sudo 免密读取）。
 func BuildPullLogsScript(source string, lines int) string {
 	if lines <= 0 || lines > 1000 {
 		lines = 100
@@ -81,18 +81,18 @@ func BuildPullLogsScript(source string, lines int) string {
 	var cmd string
 	switch strings.ToLower(strings.TrimSpace(source)) {
 	case "auth":
-		cmd = fmt.Sprintf(`if [ -r /var/log/auth.log ]; then $SUDO tail -n %d /var/log/auth.log 2>/dev/null; elif [ -r /var/log/secure ]; then $SUDO tail -n %d /var/log/secure 2>/dev/null; else $SUDO journalctl -u ssh -u sshd -n %d --no-pager 2>/dev/null; fi`, lines, lines, lines)
+		cmd = fmt.Sprintf(`if $SUDO test -r /var/log/auth.log 2>/dev/null; then $SUDO tail -n %d /var/log/auth.log 2>/dev/null; elif $SUDO test -r /var/log/secure 2>/dev/null; then $SUDO tail -n %d /var/log/secure 2>/dev/null; else $SUDO journalctl -u ssh -u sshd -n %d --no-pager 2>/dev/null; fi`, lines, lines, lines)
 	case "journal-err":
 		cmd = fmt.Sprintf(`$SUDO journalctl -p err -n %d --no-pager 2>/dev/null`, lines)
 	case "kern":
-		cmd = fmt.Sprintf(`if [ -r /var/log/kern.log ]; then $SUDO tail -n %d /var/log/kern.log 2>/dev/null; else $SUDO dmesg -T 2>/dev/null | tail -n %d; fi`, lines, lines)
+		cmd = fmt.Sprintf(`if $SUDO test -r /var/log/kern.log 2>/dev/null; then $SUDO tail -n %d /var/log/kern.log 2>/dev/null; else $SUDO dmesg -T 2>/dev/null | tail -n %d; fi`, lines, lines)
 	default:
-		cmd = fmt.Sprintf(`if [ -r /var/log/syslog ]; then $SUDO tail -n %d /var/log/syslog 2>/dev/null; elif [ -r /var/log/messages ]; then $SUDO tail -n %d /var/log/messages 2>/dev/null; else $SUDO journalctl -n %d --no-pager 2>/dev/null; fi`, lines, lines, lines)
+		cmd = fmt.Sprintf(`if $SUDO test -r /var/log/syslog 2>/dev/null; then $SUDO tail -n %d /var/log/syslog 2>/dev/null; elif $SUDO test -r /var/log/messages 2>/dev/null; then $SUDO tail -n %d /var/log/messages 2>/dev/null; else $SUDO journalctl -n %d --no-pager 2>/dev/null; fi`, lines, lines, lines)
 	}
 	return fmt.Sprintf(`
 export LC_ALL=C
 SUDO=""
-if [ "$(id -u)" -ne 0 ] && sudo -n true 2>/dev/null; then
+if [ "$(id -u)" -ne 0 ] && (sudo -n true 2>/dev/null || sudo -n -l >/dev/null 2>&1); then
     SUDO="sudo -n"
 fi
 %s

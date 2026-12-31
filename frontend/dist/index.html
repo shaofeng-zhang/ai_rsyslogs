@@ -459,7 +459,7 @@
       <div class="page-head">
         <div>
           <h2>SSH 主动日志采集与远端主机管理</h2>
-          <div class="page-sub">统一管理远端 Linux 主机（支持分组、跳板机、SHA-256 主机指纹强制校验、多目录 /var/log 含 .gz 断点增量采集、分台 1 分钟错峰自动调度）</div>
+          <div class="page-sub">统一管理远端 Linux 主机（支持分组、跳板机、自动信任远程主机指纹、非 root 账号默认 sudo 免密读取日志、多目录 /var/log 含 .gz 断点增量采集与分台 1 分钟错峰调度）</div>
         </div>
         <div class="row">
           <a class="btn btn-outline" href="/api/ssh/csv-template">下载 CSV 模板</a>
@@ -483,7 +483,6 @@
                 <th>认证 / 跳板机</th>
                 <th>远程日志目录</th>
                 <th>自动周期 / 天数</th>
-                <th>主机指纹</th>
                 <th>采集状态</th>
                 <th style="width:240px">操作</th>
               </tr>
@@ -641,7 +640,7 @@
       <div class="grid-3">
         <div class="field"><label>SSH 主机地址 *</label><input id="ssh-host" placeholder="192.168.1.20" /></div>
         <div class="field"><label>端口</label><input id="ssh-port" type="number" value="22" min="1" max="65535" /></div>
-        <div class="field"><label>用户名 *</label><input id="ssh-user" value="root" /></div>
+        <div class="field"><label>用户名 *（非 root 默认 sudo 免密读日志）</label><input id="ssh-user" value="root" /></div>
       </div>
       <div class="grid-3">
         <div class="field">
@@ -696,13 +695,8 @@
         <div id="ssh-dirs-wrap"></div>
       </div>
 
-      <div class="hostkey-box">
-        <div class="row" style="justify-content:space-between;margin-bottom:6px">
-          <b style="font-size:12.5px">SSH 主机公钥指纹校验（增量采集强制校验 SHA-256）</b>
-          <button type="button" class="btn btn-sm btn-gray" onclick="probeHostKey()">探测远程主机指纹</button>
-        </div>
-        <div class="field"><input id="ssh-fp" placeholder="点击「探测远程主机指纹」自动获取 SHA256:..." /></div>
-        <label class="chk-box"><input id="ssh-trusted" type="checkbox" /> 我已核对并确认信任上述远程主机 SHA-256 指纹</label>
+      <div class="muted" style="margin-top:6px;line-height:1.6">
+        说明：连接时默认自动信任远程主机 SSH 公钥指纹；非 <code>root</code> 账号将自动检测并采用免密 <code>sudo -n</code> 模式读取受限日志。
       </div>
 
       <div style="margin-top:10px">

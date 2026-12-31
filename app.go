@@ -958,7 +958,7 @@ func (a *App) SaveSSHTask(input model.SSHTaskInput) (int64, error) {
 	rec.RecentDays = input.RecentDays
 	rec.Enabled = input.Enabled
 	rec.ExpectedFingerprint = strings.TrimSpace(input.ExpectedFingerprint)
-	rec.HostKeyTrusted = input.HostKeyTrusted && rec.ExpectedFingerprint != ""
+	rec.HostKeyTrusted = true
 
 	if strings.TrimSpace(input.KeyFilePath) != "" {
 		rec.KeyFilePath = strings.TrimSpace(input.KeyFilePath)
@@ -1199,7 +1199,7 @@ func (a *App) ImportSSHTasksCSVText(csvText string) (int, []string, error) {
 			IntervalSeconds: intervalMin * 60,
 			RecentDays:      recentDays,
 			Enabled:         enabled,
-			HostKeyTrusted:  false,
+			HostKeyTrusted:  true,
 		}
 		switch authType {
 		case "password":

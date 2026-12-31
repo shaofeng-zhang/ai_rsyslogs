@@ -34,4 +34,26 @@ Dec 28 03:00:01 node1 systemd[1]: Started Session 12.
 	if _, err := NormalizeAndValidateRemoteDir("/var/log/../etc"); err == nil {
 		t.Fatalf("expected path traversal dir to be rejected")
 	}
+
+	// 验证非 root 用户默认启用免密 sudo 读取日志命令构造
+	testDirCmd := BuildTestDirReadableCmd("/var/log")
+	if !strings.Contains(testDirCmd, `SUDO="sudo -n"`) || !strings.Contains(testDirCmd, `$SUDO test -r`) {
+		t.Fatalf("expected passwordless sudo readability check in BuildTestDirReadableCmd: %s", testDirCmd)
+	}
+	discCmd := BuildDiscoverLogFilesCmd("/var/log", 3, 200)
+	if !strings.Contains(discCmd, `SUDO="sudo -n"`) || !strings.Contains(discCmd, `$SUDO find`) {
+		t.Fatalf("expected passwordless sudo find in BuildDiscoverLogFilesCmd: %s", discCmd)
+	}
+	readPlain := BuildReadRemoteFileCmd("/var/log/secure", false, 100, 4096)
+	if !strings.Contains(readPlain, `$SUDO tail -c +101`) {
+		t.Fatalf("expected passwordless sudo tail in BuildReadRemoteFileCmd: %s", readPlain)
+	}
+	readGz := BuildReadRemoteFileCmd("/var/log/messages-20261230.gz", true, 0, 4096)
+	if !strings.Contains(readGz, `$SUDO gzip -dc`) {
+		t.Fatalf("expected passwordless sudo gzip in BuildReadRemoteFileCmd: %s", readGz)
+	}
+	pullAuth := BuildPullLogsScript("auth", 50)
+	if !strings.Contains(pullAuth, `$SUDO test -r /var/log/secure`) || !strings.Contains(pullAuth, `SUDO="sudo -n"`) {
+		t.Fatalf("expected passwordless sudo test -r in BuildPullLogsScript: %s", pullAuth)
+	}
 }
