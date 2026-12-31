@@ -635,7 +635,36 @@ func (a *App) ListAIReportHostIPs() ([]string, error) {
 	return a.store.ListAIReportHostIPs()
 }
 
-// BuildAIReportDocxBytes 构造 AI 分析报告的 Word (.docx) 字节流。
+// BuildAIReportRecordDocxBytes 根据完整 AIReportRecord 构造结构化 Word (.docx) 字节流（对齐 Ai_Ops 完整报告格式）。
+func (a *App) BuildAIReportRecordDocxBytes(rec model.AIReportRecord) ([]byte, string, error) {
+	if strings.TrimSpace(rec.Content) == "" && strings.TrimSpace(rec.Summary) == "" && len(rec.Findings) == 0 {
+		return nil, "", errors.New("AI 分析内容为空，无法导出")
+	}
+	title := strings.TrimSpace(rec.ReportName)
+	if title == "" {
+		title = fmt.Sprintf("SUPOOL_Rsyslogs_AI报告_%s", time.Now().Format("20060102_150405"))
+	}
+	safeFileTitle := sanitizeFilenamePart(title)
+	if safeFileTitle == "" {
+		safeFileTitle = fmt.Sprintf("SUPOOL_Rsyslogs_AI报告_%s", time.Now().Format("20060102_150405"))
+	}
+	data, err := exporter.BuildAIReportRecordDocxBytes(rec)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, safeFileTitle + ".docx", nil
+}
+
+// BuildAIReportDocxBytesByID 按报告 ID 从数据库加载完整 AI 分析记录并构造 Word (.docx) 字节流。
+func (a *App) BuildAIReportDocxBytesByID(id int64) ([]byte, string, error) {
+	rec, err := a.store.GetAIReportByID(id)
+	if err != nil {
+		return nil, "", fmt.Errorf("未找到指定的 AI 分析报告 (#%d): %w", id, err)
+	}
+	return a.BuildAIReportRecordDocxBytes(rec)
+}
+
+// BuildAIReportDocxBytes 构造 AI 分析报告的 Word (.docx) 字节流（兼容旧调用签名）。
 func (a *App) BuildAIReportDocxBytes(title string, meta string, content string) ([]byte, string, error) {
 	if strings.TrimSpace(content) == "" {
 		return nil, "", errors.New("AI 分析内容为空，无法导出")
@@ -661,11 +690,24 @@ func (a *App) ExportAIReportDocx(title string, meta string, content string) (str
 	if err != nil {
 		return "", err
 	}
+	return a.saveDocxWithDialog("导出 AI 分析报告为 Word 文档", defaultName, data)
+}
+
+// ExportAIReportDocxByID 桌面端按报告 ID 调用原生保存对话框导出完整结构化 AI 评估报告为 Word (.docx)。
+func (a *App) ExportAIReportDocxByID(id int64) (string, error) {
+	data, defaultName, err := a.BuildAIReportDocxBytesByID(id)
+	if err != nil {
+		return "", err
+	}
+	return a.saveDocxWithDialog("导出 AI 评估报告为 Word 文档", defaultName, data)
+}
+
+func (a *App) saveDocxWithDialog(dialogTitle string, defaultName string, data []byte) (string, error) {
 	if a.headless {
 		return "", errors.New("请使用浏览器导出下载接口")
 	}
 	savePath, err := wailsRuntime.SaveFileDialog(a.ctx, wailsRuntime.SaveDialogOptions{
-		Title:           "导出 AI 分析报告为 Word 文档",
+		Title:           dialogTitle,
 		DefaultFilename: defaultName,
 		Filters: []wailsRuntime.FileFilter{
 			{DisplayName: "Word 文档 (*.docx)", Pattern: "*.docx"},
@@ -681,6 +723,28 @@ func (a *App) ExportAIReportDocx(title string, meta string, content string) (str
 		return "", err
 	}
 	return savePath, nil
+}
+
+// ---------------------- 系统通知中心 ----------------------
+
+func (a *App) AddNotification(n model.NotificationRecord) (model.NotificationRecord, error) {
+	return a.store.AddNotification(n)
+}
+
+func (a *App) ListNotifications(limit int) ([]model.NotificationRecord, error) {
+	return a.store.ListNotifications(limit)
+}
+
+func (a *App) CountUnreadNotifications() int {
+	return a.store.CountUnreadNotifications()
+}
+
+func (a *App) AckNotification(id string, ackAll bool) error {
+	return a.store.AckNotification(id, ackAll)
+}
+
+func (a *App) DeleteNotification(id string, clearAll bool) error {
+	return a.store.DeleteNotification(id, clearAll)
 }
 
 // ---------------------- 远端主机管理、SSH 主动采集与 Rsyslog 运维 ----------------------

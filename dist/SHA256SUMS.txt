@@ -1,2 +1,2 @@
-a41efc2d85216b7ba77fd838ee6aca8036fde01b298e4816e5e07d4b211054d8  SUPOOL_Rsyslogs-windows-amd64.exe
+0d006c888ebce6fb2c2160ad6351b66a1e27418decb5b7b824f2f3bcd554452a  SUPOOL_Rsyslogs-windows-amd64.exe
 04441fcf2574815b5e9a8064c46f6daf8993713126cb4e5fda4ff386e68c1093  SUPOOL_Rsyslogs-windows-aarch64.exe

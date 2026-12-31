@@ -1,10 +1,12 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -132,5 +134,104 @@ func TestMergedEndToEndSyslogArchiveAIAndExport(t *testing.T) {
 	backupBytes, backupName, err := app.BackupDatabaseBytes()
 	if err != nil || len(backupBytes) == 0 || !strings.HasSuffix(backupName, ".db") {
 		t.Fatalf("BackupDatabaseBytes failed: err=%v name=%s len=%d", err, backupName, len(backupBytes))
+	}
+
+	// 验证 AI 报告导出 Word (.docx) 对齐 Ai_Ops 结构（元信息栏 + 一/二/三章节 + 风险分析/修改意见/加固命令/回滚提示/Markdown 原文）
+	aiDocxBody, _ := json.Marshal(map[string]any{"id": aiResp.Report.ID})
+	aiDocxReq := httptest.NewRequest(http.MethodPost, "/api/ai/reports/export-docx", bytes.NewReader(aiDocxBody))
+	aiDocxRR := httptest.NewRecorder()
+	webSrv.handleAIReportExportDocx(aiDocxRR, aiDocxReq)
+	if aiDocxRR.Code != http.StatusOK || !bytes.HasPrefix(aiDocxRR.Body.Bytes(), []byte("PK")) {
+		t.Fatalf("handleAIReportExportDocx failed: code=%d body=%s", aiDocxRR.Code, aiDocxRR.Body.String())
+	}
+	zr, err := zip.NewReader(bytes.NewReader(aiDocxRR.Body.Bytes()), int64(aiDocxRR.Body.Len()))
+	if err != nil {
+		t.Fatalf("invalid AI docx zip: %v", err)
+	}
+	var docXML string
+	for _, f := range zr.File {
+		if f.Name == "word/document.xml" {
+			rc, openErr := f.Open()
+			if openErr != nil {
+				t.Fatalf("open word/document.xml failed: %v", openErr)
+			}
+			raw, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			docXML = string(raw)
+		}
+	}
+	for _, expected := range []string{
+		"报告编号", "评估范围", "关联批次", "综合风险等级", "分析模式 / 模型", "待整改建议数 / 耗时",
+		"一、总体评估摘要", "二、逐项整改优先级与修改意见", "三、完整评估报告原文",
+		"风险分析：", "修改意见：", "回滚提示：", "P0 紧急整改",
+	} {
+		if !strings.Contains(docXML, expected) {
+			t.Fatalf("expected AI report docx word/document.xml to contain %q", expected)
+		}
+	}
+
+	// 验证通知中心持久化、后台固化 60 秒策略、确认与删除流程
+	ntfBody, _ := json.Marshal(map[string]string{
+		"level":   "success",
+		"title":   "测试通知标题",
+		"message": "这是一条用于验证历史留存与 60 秒自动消失策略的通知",
+		"source":  "单元测试",
+	})
+	ntfReq := httptest.NewRequest(http.MethodPost, "/api/notifications", bytes.NewReader(ntfBody))
+	ntfRR := httptest.NewRecorder()
+	webSrv.handleNotifications(ntfRR, ntfReq)
+	var ntfResp struct {
+		OK           bool                     `json:"ok"`
+		Notification model.NotificationRecord `json:"notification"`
+		UnreadCount  int                      `json:"unread_count"`
+		AutoCloseSec int                      `json:"auto_close_sec"`
+	}
+	if err := json.Unmarshal(ntfRR.Body.Bytes(), &ntfResp); err != nil || !ntfResp.OK {
+		t.Fatalf("POST /api/notifications failed: %s", ntfRR.Body.String())
+	}
+	if ntfResp.AutoCloseSec != 60 || ntfResp.UnreadCount != 1 || ntfResp.Notification.ID == "" {
+		t.Fatalf("unexpected notification response: %+v", ntfResp)
+	}
+
+	// 校验 /api/state 包含通知列表与固化 60 秒配置
+	stateReq := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	stateRR := httptest.NewRecorder()
+	webSrv.handleState(stateRR, stateReq)
+	var stateResp struct {
+		OK                 bool                       `json:"ok"`
+		Notifications      []model.NotificationRecord `json:"notifications"`
+		UnreadCount        int                        `json:"unread_notifications"`
+		NotifyAutoCloseSec int                        `json:"notify_auto_close_sec"`
+	}
+	if err := json.Unmarshal(stateRR.Body.Bytes(), &stateResp); err != nil || !stateResp.OK {
+		t.Fatalf("GET /api/state failed: %s", stateRR.Body.String())
+	}
+	if stateResp.NotifyAutoCloseSec != 60 || stateResp.UnreadCount != 1 || len(stateResp.Notifications) != 1 {
+		t.Fatalf("unexpected state notifications payload: %+v", stateResp)
+	}
+
+	// 手动确认通知
+	ackBody, _ := json.Marshal(map[string]any{"id": ntfResp.Notification.ID})
+	ackReq := httptest.NewRequest(http.MethodPost, "/api/notifications/ack", bytes.NewReader(ackBody))
+	ackRR := httptest.NewRecorder()
+	webSrv.handleNotificationsAck(ackRR, ackReq)
+	var ackResp struct {
+		OK          bool `json:"ok"`
+		UnreadCount int  `json:"unread_count"`
+	}
+	if err := json.Unmarshal(ackRR.Body.Bytes(), &ackResp); err != nil || !ackResp.OK || ackResp.UnreadCount != 0 {
+		t.Fatalf("POST /api/notifications/ack failed: %s", ackRR.Body.String())
+	}
+
+	// 删除通知
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/notifications?id="+ntfResp.Notification.ID, nil)
+	delRR := httptest.NewRecorder()
+	webSrv.handleNotifications(delRR, delReq)
+	if delRR.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/notifications failed: %s", delRR.Body.String())
+	}
+	rem, _ := app.ListNotifications(0)
+	if len(rem) != 0 {
+		t.Fatalf("expected 0 notifications after delete, got %d", len(rem))
 	}
 }

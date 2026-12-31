@@ -25,6 +25,9 @@
       <div class="nav-group">AI 智能研判</div>
       <button class="nav-btn" data-tab="reports" onclick="switchTab('reports')">AI 分析报告</button>
 
+      <div class="nav-group">消息与通知</div>
+      <button class="nav-btn" data-tab="notifications" onclick="switchTab('notifications')"><span>通知中心</span><span id="nav-notify-badge" class="nav-badge" style="display:none">0</span></button>
+
       <div class="nav-group">远端采集与运维</div>
       <button class="nav-btn" data-tab="remote" onclick="switchTab('remote')">远端 Rsyslog 运维</button>
       <button class="nav-btn" data-tab="ssh" onclick="switchTab('ssh')">SSH 主动采集与主机</button>
@@ -259,12 +262,11 @@
       <div class="page-head">
         <div>
           <h2>AI 日志分析报告与历史归档</h2>
-          <div class="page-sub">自动以「主机 IP + 日期时间」持久化归档，融合风险评级、离线专家异常卡片、排查命令与大模型深度研判，支持导出 Word / Markdown 与打印</div>
+          <div class="page-sub">自动以「主机 IP + 日期时间」持久化归档，融合完整元信息、风险分析、修改意见、参考加固命令、回滚提示与 Markdown 原文，支持导出 Word (.docx) 与排版打印</div>
         </div>
         <div class="row">
           <button class="btn btn-ai" onclick="switchTab('logs')">去勾选日志分析</button>
           <button class="btn btn-outline" onclick="copyActiveReport()">复制正文</button>
-          <button class="btn btn-green" onclick="downloadActiveReportMD()">导出 .md</button>
           <button class="btn" onclick="exportActiveReportDocx()">导出 Word (.docx)</button>
           <button class="btn btn-gray" onclick="printActiveReport()">打印报告</button>
         </div>
@@ -272,20 +274,22 @@
 
       <div id="ai-active-wrap" class="hidden">
         <div class="card">
-          <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <div class="row" style="justify-content:space-between;margin-bottom:10px">
             <div class="card-title" style="margin:0">当前分析报告：<span id="ai-act-title"></span> <span id="ai-act-meta" class="muted" style="font-weight:400"></span></div>
             <span id="ai-act-risk" class="badge"></span>
           </div>
-          <div id="ai-act-summary" style="font-size:13.5px;line-height:1.75;background:#f8fafc;border:1px solid var(--border);border-radius:6px;padding:12px 14px"></div>
+          <div id="ai-act-meta-grid" class="kv-grid"></div>
+          <div class="card-title" style="margin:10px 0 8px">一、总体评估摘要</div>
+          <div id="ai-act-summary" style="font-size:13.5px;line-height:1.75;background:#f8fafc;border:1px solid var(--border);border-radius:6px;padding:12px 14px;white-space:pre-wrap"></div>
         </div>
 
         <div class="card" id="ai-findings-card">
-          <div class="card-title">识别出的异常特征与排查命令</div>
+          <div class="card-title">二、逐项整改优先级与修改意见</div>
           <div id="ai-act-findings"></div>
         </div>
 
         <div class="card">
-          <div class="card-title">完整分析报告正文（Markdown）</div>
+          <div class="card-title">三、完整评估报告原文</div>
           <pre id="ai-act-content" class="code-block"></pre>
         </div>
       </div>
@@ -329,6 +333,68 @@
             <span class="mono" id="rpt-page-ind">1 / 1</span>
             <button class="btn btn-sm btn-outline" onclick="changeReportPage(1)">下一页</button>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3.5 通知中心（独立通知模块，持久化记录历史所有通知） -->
+    <section id="tab-notifications" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h2>通知中心</h2>
+          <div class="page-sub">记录系统运行期间所有历史通知 · 右侧悬浮通知后台固化为 60 秒自动消失或手动点击「确认」立即消失</div>
+        </div>
+        <div class="row">
+          <button class="btn btn-green" onclick="ackNotification('', true)">全部标记已确认</button>
+          <button class="btn btn-gray" onclick="loadState()">刷新</button>
+          <button class="btn btn-red" onclick="clearAllNotifications()">清空历史通知</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi"><div class="lbl">历史通知总数</div><div class="val" id="ntf-kpi-total">0</div><div class="sub">SQLite 持久化保存</div></div>
+        <div class="kpi"><div class="lbl">待确认通知</div><div class="val" id="ntf-kpi-unread" style="color:var(--warn)">0</div><div class="sub">未手动点击确认</div></div>
+        <div class="kpi"><div class="lbl">告警 / 错误通知</div><div class="val" id="ntf-kpi-alert" style="color:var(--crit)">0</div><div class="sub">含警告与执行失败</div></div>
+        <div class="kpi"><div class="lbl">右侧自动消失时长</div><div class="val" id="ntf-kpi-ttl" style="color:var(--primary)">60 秒</div><div class="sub">后台固化策略 · 支持手动确认</div></div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="margin-bottom:12px">
+          <label style="margin:0">级别：</label>
+          <select id="ntf-level-filter" style="width:130px" onchange="renderNotifications()">
+            <option value="">全部级别</option>
+            <option value="success">成功</option>
+            <option value="info">信息</option>
+            <option value="warn">告警</option>
+            <option value="error">错误</option>
+          </select>
+          <label style="margin:0">状态：</label>
+          <select id="ntf-status-filter" style="width:130px" onchange="renderNotifications()">
+            <option value="">全部状态</option>
+            <option value="unread">待确认</option>
+            <option value="ack">已确认</option>
+          </select>
+          <label style="margin:0">来源：</label>
+          <select id="ntf-source-filter" style="width:150px" onchange="renderNotifications()">
+            <option value="">全部模块</option>
+          </select>
+          <input id="ntf-keyword" placeholder="搜索标题 / 内容 / 时间" style="width:240px" oninput="renderNotifications()" />
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>级别</th>
+                <th>来源模块</th>
+                <th>标题</th>
+                <th>通知内容</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="notifications-tbody"></tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -676,8 +742,43 @@
   </div>
 </div>
 
-<!-- 全局 Toast 容器 -->
-<div id="toast-container" class="toast-container"></div>
+<!-- 弹窗 4：通知详情 -->
+<div id="notify-detail-modal" class="modal-mask" onclick="if(event.target===this) closeModal('notify-detail-modal')">
+  <div class="modal-dialog" style="max-width:660px">
+    <div class="modal-head">
+      <h3 id="notify-detail-title">通知详情</h3>
+      <button class="modal-close" onclick="closeModal('notify-detail-modal')">&times;</button>
+    </div>
+    <div class="modal-body" id="notify-detail-body"></div>
+    <div class="modal-foot">
+      <button id="notify-detail-ack-btn" class="btn btn-green hidden" onclick="ackActiveDetailNotification()">标记已确认</button>
+      <button class="btn btn-outline" onclick="closeModal('notify-detail-modal')">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 通用操作确认弹窗（替代系统原生 confirm，杜绝 wails.localhost 弹窗） -->
+<div id="confirm-modal" class="modal-mask" onclick="if(event.target===this) resolveConfirmModal(false)">
+  <div class="modal-dialog" style="max-width:520px">
+    <div class="modal-head">
+      <h3 id="confirm-modal-title">操作确认</h3>
+      <button class="modal-close" onclick="resolveConfirmModal(false)" title="关闭">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div id="confirm-modal-body" style="white-space:pre-line;font-size:13.5px;line-height:1.75;color:#1e293b"></div>
+    </div>
+    <div class="modal-foot">
+      <button id="confirm-modal-cancel" class="btn btn-gray" onclick="resolveConfirmModal(false)">取消</button>
+      <button id="confirm-modal-ok" class="btn" onclick="resolveConfirmModal(true)">确认</button>
+    </div>
+  </div>
+</div>
+
+<!-- 右侧悬浮通知栏（后台固化 60 秒自动消失或手动点击确认立即消失） -->
+<div id="notify-stack" aria-live="polite"></div>
+
+<!-- 专用打印排版容器 -->
+<div id="print-area"></div>
 
 <script src="logo-data.js"></script>
 <script src="app.js"></script>

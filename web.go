@@ -77,6 +77,10 @@ func (s *WebServer) newMux() *http.ServeMux {
 	mux.HandleFunc("/api/remote/configure-forward", s.handleRemoteConfigureForward)
 	mux.HandleFunc("/api/remote/pull", s.handleRemotePull)
 
+	// 通知中心（右侧悬浮通知 + 历史所有通知记录，后台固化 60 秒自动消失或手动确认消失）
+	mux.HandleFunc("/api/notifications", s.handleNotifications)
+	mux.HandleFunc("/api/notifications/ack", s.handleNotificationsAck)
+
 	// 系统配置、数据库热备份、桌面托盘与退出
 	mux.HandleFunc("/api/settings", s.handleSettings)
 	mux.HandleFunc("/api/db/backup", s.handleDBBackup)
@@ -130,20 +134,25 @@ func (s *WebServer) handleState(w http.ResponseWriter, r *http.Request) {
 	tasks, _ := s.app.ListSSHTasks()
 	checks, _ := s.app.ListRemoteChecks(50)
 	reportHostIPs, _ := s.app.ListAIReportHostIPs()
+	notifications, _ := s.app.ListNotifications(0)
+	unreadNotifs := s.app.CountUnreadNotifications()
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":             true,
-		"app_name":       model.AppChineseName,
-		"app_en_name":    model.AppEnglishName,
-		"app_version":    model.AppVersion,
-		"service_status": s.app.GetServiceStatus(),
-		"stats":          s.app.GetLogStats(),
-		"settings":       settings,
-		"ai_config":      aiCfg,
-		"facets":         facets,
-		"ssh_tasks":      tasks,
-		"remote_checks":  checks,
-		"report_ips":     reportHostIPs,
+		"ok":                    true,
+		"app_name":              model.AppChineseName,
+		"app_en_name":           model.AppEnglishName,
+		"app_version":           model.AppVersion,
+		"service_status":        s.app.GetServiceStatus(),
+		"stats":                 s.app.GetLogStats(),
+		"settings":              settings,
+		"ai_config":             aiCfg,
+		"facets":                facets,
+		"ssh_tasks":             tasks,
+		"remote_checks":         checks,
+		"report_ips":            reportHostIPs,
+		"notifications":         notifications,
+		"unread_notifications":  unreadNotifs,
+		"notify_auto_close_sec": model.NotifyAutoCloseSeconds,
 	})
 }
 
@@ -516,20 +525,45 @@ func (s *WebServer) handleAIReports(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *WebServer) handleAIReportExportDocx(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
+	var (
+		data     []byte
+		fileName string
+		err      error
+	)
+
+	switch r.Method {
+	case http.MethodGet:
+		id, parseErr := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("id")), 10, 64)
+		if parseErr != nil || id <= 0 {
+			http.Error(w, "缺少有效的报告 ID", http.StatusBadRequest)
+			return
+		}
+		data, fileName, err = s.app.BuildAIReportDocxBytesByID(id)
+	case http.MethodPost:
+		var req struct {
+			ID      int64                 `json:"id"`
+			Report  *model.AIReportRecord `json:"report"`
+			Title   string                `json:"title"`
+			Meta    string                `json:"meta"`
+			Content string                `json:"content"`
+		}
+		if decErr := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req); decErr != nil {
+			http.Error(w, "请求格式错误", http.StatusBadRequest)
+			return
+		}
+		switch {
+		case req.ID > 0:
+			data, fileName, err = s.app.BuildAIReportDocxBytesByID(req.ID)
+		case req.Report != nil:
+			data, fileName, err = s.app.BuildAIReportRecordDocxBytes(*req.Report)
+		default:
+			data, fileName, err = s.app.BuildAIReportDocxBytes(req.Title, req.Meta, req.Content)
+		}
+	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "方法不支持"})
 		return
 	}
-	var req struct {
-		Title   string `json:"title"`
-		Meta    string `json:"meta"`
-		Content string `json:"content"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req); err != nil {
-		http.Error(w, "请求格式错误", http.StatusBadRequest)
-		return
-	}
-	data, fileName, err := s.app.BuildAIReportDocxBytes(req.Title, req.Meta, req.Content)
+
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -537,6 +571,89 @@ func (s *WebServer) handleAIReportExportDocx(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 	w.Header().Set("Content-Disposition", contentDispositionAttachment(fileName))
 	_, _ = w.Write(data)
+}
+
+// ---------------------- 通知中心 API ----------------------
+
+func (s *WebServer) handleNotifications(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		list, err := s.app.ListNotifications(0)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":             true,
+			"notifications":  list,
+			"unread_count":   s.app.CountUnreadNotifications(),
+			"auto_close_sec": model.NotifyAutoCloseSeconds,
+		})
+	case http.MethodPost:
+		var req struct {
+			Title   string `json:"title"`
+			Message string `json:"message"`
+			Level   string `json:"level"`
+			Source  string `json:"source"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "请求格式错误"})
+			return
+		}
+		rec, err := s.app.AddNotification(model.NotificationRecord{
+			Title:   req.Title,
+			Message: req.Message,
+			Level:   req.Level,
+			Source:  req.Source,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":             true,
+			"notification":   rec,
+			"unread_count":   s.app.CountUnreadNotifications(),
+			"auto_close_sec": model.NotifyAutoCloseSeconds,
+		})
+	case http.MethodDelete:
+		clearAll := r.URL.Query().Get("all") == "1" || r.URL.Query().Get("all") == "true"
+		id := r.URL.Query().Get("id")
+		if !clearAll && strings.TrimSpace(id) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "缺少通知 id"})
+			return
+		}
+		if err := s.app.DeleteNotification(id, clearAll); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"unread_count": s.app.CountUnreadNotifications(),
+		})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "方法不支持"})
+	}
+}
+
+func (s *WebServer) handleNotificationsAck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "方法不支持"})
+		return
+	}
+	var req struct {
+		ID  string `json:"id"`
+		All bool   `json:"all"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
+	if err := s.app.AckNotification(req.ID, req.All); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"unread_count": s.app.CountUnreadNotifications(),
+	})
 }
 
 // ---------------------- SSH 主动采集与远端 Rsyslog 运维 ----------------------

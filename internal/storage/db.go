@@ -1,7 +1,9 @@
 package storage
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -204,6 +206,19 @@ CREATE TABLE IF NOT EXISTS audit_events (
 	category TEXT NOT NULL,
 	message TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS notifications (
+	id TEXT PRIMARY KEY,
+	title TEXT NOT NULL DEFAULT '',
+	message TEXT NOT NULL DEFAULT '',
+	level TEXT NOT NULL DEFAULT 'info',
+	source TEXT NOT NULL DEFAULT '',
+	acknowledged INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	ack_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_created_at ON notifications(created_at DESC);
 `
 	_, err := s.db.Exec(schema)
 	if err != nil {
@@ -1166,4 +1181,141 @@ func (s *Store) BackupTo(destPath string) error {
 	}
 	_ = security.RestrictFilePermissions(dest)
 	return nil
+}
+
+// ---------------------- 系统通知中心持久化 ----------------------
+
+func normalizeNotificationLevel(lvl string) string {
+	switch strings.ToLower(strings.TrimSpace(lvl)) {
+	case "success", "ok":
+		return "success"
+	case "warn", "warning":
+		return "warn"
+	case "error", "err", "crit", "danger":
+		return "error"
+	default:
+		return "info"
+	}
+}
+
+func newNotificationID() string {
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("ntf_%d_%s", time.Now().UnixNano(), hex.EncodeToString(b[:]))
+}
+
+// AddNotification 写入一条持久化通知记录（用于右侧悬浮通知及通知中心历史留存）。
+func (s *Store) AddNotification(n model.NotificationRecord) (model.NotificationRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if strings.TrimSpace(n.ID) == "" {
+		n.ID = newNotificationID()
+	}
+	n.Level = normalizeNotificationLevel(n.Level)
+	n.Title = strings.TrimSpace(n.Title)
+	n.Message = strings.TrimSpace(n.Message)
+	n.Source = strings.TrimSpace(n.Source)
+	if n.Title == "" {
+		switch n.Level {
+		case "success":
+			n.Title = "操作成功"
+		case "warn":
+			n.Title = "告警提示"
+		case "error":
+			n.Title = "操作失败"
+		default:
+			n.Title = "系统通知"
+		}
+	}
+	if n.Source == "" {
+		n.Source = "系统"
+	}
+	if n.CreatedAt == "" {
+		n.CreatedAt = model.NowLocalTime()
+	}
+	ackInt := 0
+	if n.Acknowledged {
+		ackInt = 1
+		if n.AckAt == "" {
+			n.AckAt = n.CreatedAt
+		}
+	}
+
+	_, err := s.db.Exec(
+		`INSERT INTO notifications (id, title, message, level, source, acknowledged, created_at, ack_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Title, n.Message, n.Level, n.Source, ackInt, n.CreatedAt, n.AckAt,
+	)
+	return n, err
+}
+
+// ListNotifications 按时间倒序返回历史通知记录；limit <= 0 时返回全部记录。
+func (s *Store) ListNotifications(limit int) ([]model.NotificationRecord, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if limit > 0 {
+		rows, err = s.db.Query(
+			`SELECT id, title, message, level, source, acknowledged, created_at, ack_at
+			 FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+			limit,
+		)
+	} else {
+		rows, err = s.db.Query(
+			`SELECT id, title, message, level, source, acknowledged, created_at, ack_at
+			 FROM notifications ORDER BY created_at DESC, rowid DESC`,
+		)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]model.NotificationRecord, 0)
+	for rows.Next() {
+		var r model.NotificationRecord
+		var ackInt int
+		if err := rows.Scan(&r.ID, &r.Title, &r.Message, &r.Level, &r.Source, &ackInt, &r.CreatedAt, &r.AckAt); err == nil {
+			r.Acknowledged = ackInt != 0
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// CountUnreadNotifications 返回未手动确认的通知数量。
+func (s *Store) CountUnreadNotifications() int {
+	var cnt int
+	_ = s.db.QueryRow(`SELECT COUNT(1) FROM notifications WHERE acknowledged = 0`).Scan(&cnt)
+	return cnt
+}
+
+// AckNotification 标记单条或全部通知为已确认。
+func (s *Store) AckNotification(id string, ackAll bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := model.NowLocalTime()
+	trimmed := strings.TrimSpace(id)
+	if ackAll || trimmed == "" || strings.EqualFold(trimmed, "all") {
+		_, err := s.db.Exec(`UPDATE notifications SET acknowledged = 1, ack_at = ? WHERE acknowledged = 0`, now)
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE notifications SET acknowledged = 1, ack_at = ? WHERE id = ?`, now, trimmed)
+	return err
+}
+
+// DeleteNotification 删除单条或清空全部历史通知记录。
+func (s *Store) DeleteNotification(id string, clearAll bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if clearAll {
+		_, err := s.db.Exec(`DELETE FROM notifications`)
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM notifications WHERE id = ?`, strings.TrimSpace(id))
+	return err
 }

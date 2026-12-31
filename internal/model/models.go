@@ -31,6 +31,7 @@ const (
 	DefaultPageSize           = 50
 	MaxAllowedPageSize        = 500
 	MaxLogPacketSizeBytes     = 64 * 1024 // 64KB
+	NotifyAutoCloseSeconds    = 60        // 后台固化通知自动消失时长（60 秒），用户也可手动点击确认立即消失
 )
 
 // LogEntry 表示一条持久化在本地日志库中的统一日志记录，融合 RFC3164/RFC5424/ISO/JSON 与标准分级字段。
@@ -224,14 +225,29 @@ type AIConfigInput struct {
 
 // LogFinding 表示离线专家引擎或结构化研判识别出的异常项。
 type LogFinding struct {
-	Category   string `json:"category"`
-	Severity   string `json:"severity"` // CRIT | WARN | INFO
-	Count      int    `json:"count"`
-	Title      string `json:"title"`
-	Detail     string `json:"detail"`
-	RootCause  string `json:"rootCause"`
-	Suggestion string `json:"suggestion"`
-	Command    string `json:"command"`
+	Category     string `json:"category"`
+	Severity     string `json:"severity"` // CRIT | WARN | INFO
+	Priority     string `json:"priority,omitempty"`
+	Host         string `json:"host,omitempty"`
+	Count        int    `json:"count"`
+	Title        string `json:"title"`
+	Detail       string `json:"detail"`
+	RootCause    string `json:"rootCause"`
+	Suggestion   string `json:"suggestion"`
+	Command      string `json:"command"`
+	RollbackHint string `json:"rollbackHint,omitempty"`
+}
+
+// NotificationRecord 表示一条持久化在 SQLite 中的系统通知历史记录。
+type NotificationRecord struct {
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Message      string `json:"message"`
+	Level        string `json:"level"`        // info | success | warn | error
+	Source       string `json:"source"`       // 来源模块，如 514 服务 / 日志中心 / AI 分析 / 报告导出 / 远端运维 / SSH 采集 / 系统设置
+	Acknowledged bool   `json:"acknowledged"` // 是否已手动点击确认
+	CreatedAt    string `json:"created_at"`
+	AckAt        string `json:"ack_at,omitempty"`
 }
 
 // AIAnalysisRequest 表示一次 AI 所选日志分析请求。
